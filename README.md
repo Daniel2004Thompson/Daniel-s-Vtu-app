@@ -95,3 +95,41 @@ All Edge Function requests are sent via Ktor `POST` to `https://yjymxdzdhvbdjram
   ```bash
   gradle :app:testDebugUnitTest
   ```
+
+---
+
+## CI/CD — Automated Releases (APK + IPA + EXE)
+
+The workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) builds all three apps in parallel and publishes them together on a GitHub Release:
+
+| Platform | Build method | Release asset |
+| :--- | :--- | :--- |
+| **Android** | Native Kotlin app (`./gradlew :app:assembleDebug` / `assembleRelease`) | `Daniel-VTU-<version>.apk` (or `-debug.apk`) |
+| **iOS** | `web/` app wrapped with **Capacitor 8** (Swift Package Manager) and built with `xcodebuild` on `macos-latest` | `Daniel-VTU-<version>.ipa` (or `-unsigned.ipa`) |
+| **Windows** | `web/` app wrapped with **Electron 45** and packaged by `electron-builder` on `windows-latest` | `Daniel-VTU-Setup-<version>.exe` (installer) and `Daniel-VTU-<version>-portable.exe` |
+
+### Triggers
+
+- Push to `main` / `master` — builds everything and creates/updates the release tagged `v<version>` (version read from `web/package.json`).
+- Push a tag like `v6.0.1` — builds everything and publishes the release under that tag.
+- Manual run from the **Actions** tab (`workflow_dispatch`).
+
+### Optional signing secrets
+
+The workflow runs without any secrets. Add these under **Settings → Secrets and variables → Actions** for production-signed builds:
+
+| Secret | Purpose |
+| :--- | :--- |
+| `ANDROID_KEYSTORE_BASE64` | Base64 of `my-upload-key.jks` (key alias **must** be `upload`). If set with the two passwords below, the APK is built with `assembleRelease` instead of debug. |
+| `ANDROID_STORE_PASSWORD` | Keystore password. |
+| `ANDROID_KEY_PASSWORD` | Key password. |
+| `IOS_CERT_P12_BASE64` | Base64 of an Apple signing certificate exported as `.p12` (e.g. *Apple Distribution*). |
+| `IOS_CERT_PASSWORD` | Password for the `.p12`. |
+| `IOS_PROVISIONING_PROFILE_BASE64` | Base64 of the `.mobileprovision` matching `com.danielvtu.app`. |
+| `IOS_TEAM_ID` | Apple Developer Team ID. |
+
+> **Note:** Without the iOS secrets, the workflow produces an **unsigned (ad-hoc signed) IPA**. It cannot be installed directly on a stock iPhone — re-sign it with your own Apple ID using a sideloading tool such as Sideloadly, AltStore, ESign or TrollStore. Provide the iOS secrets for a ready-to-install signed IPA. The Windows `.exe` is unsigned (SmartScreen may warn on first launch).
+
+### Desktop app (local build)
+
+See [`desktop/README.md`](desktop/README.md) — the Electron shell loads the built `web/` app via a privileged `app://` protocol and opens external links in the system browser.

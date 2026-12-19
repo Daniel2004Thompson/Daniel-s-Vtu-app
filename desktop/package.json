@@ -1,0 +1,59 @@
+{
+  "name": "daniel-vtu-desktop",
+  "version": "6.0.0",
+  "description": "Daniel VTU desktop app for Windows — Airtime, Data, Bills, Wallet & Developer APIs.",
+  "author": "Daniel VTU",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never",
+    "dist:portable": "electron-builder --win portable --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.danielvtu.app",
+    "productName": "Daniel VTU",
+    "copyright": "Copyright © 2026 Daniel VTU",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "dist/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Daniel VTU",
+      "artifactName": "Daniel-VTU-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Daniel-VTU-${version}-portable.${ext}"
+    }
+  }
+}
