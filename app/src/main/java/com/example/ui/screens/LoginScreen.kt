@@ -76,7 +76,7 @@ fun LoginScreen(
     viewModel: VtuViewModel,
     onNavigateToSignUp: () -> Unit,
     onNavigateToForgotPassword: (String) -> Unit = {},
-    onNavigateToChangeEmail: () -> Unit = {},
+    onNavigateToChangeEmail: (String) -> Unit = {},
     onLoginSuccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -316,7 +316,7 @@ fun LoginScreen(
                             horizontalArrangement = Arrangement.End
                         ) {
                             TextButton(
-                                onClick = onNavigateToChangeEmail,
+                                onClick = { onNavigateToChangeEmail(email) },
                                 modifier = Modifier.testTag("login_change_email_button")
                             ) {
                                 Text(

@@ -1,12 +1,17 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
@@ -18,10 +23,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Security
@@ -72,6 +79,7 @@ import kotlinx.serialization.json.contentOrNull
 import com.example.ui.components.BiometricPinDialog
 import com.example.ui.components.FundWalletSheet
 import com.example.ui.components.InAppNotificationBanner
+import com.example.ui.components.PurchaseLoadingOverlay
 import com.example.ui.components.TransactionReceiptDialog
 import com.example.ui.screens.AirtimeScreen
 import com.example.ui.screens.AppLockScreen
@@ -79,6 +87,7 @@ import com.example.ui.screens.BillsScreen
 import com.example.ui.screens.ChangeEmailScreen
 import com.example.ui.screens.ChangePinScreen
 import com.example.ui.screens.CreatePinScreen
+import com.example.ui.screens.CommunityForumScreen
 import com.example.ui.screens.DataScreen
 import com.example.ui.screens.DevelopersForumScreen
 import com.example.ui.screens.DynamicAccountScreen
@@ -88,6 +97,7 @@ import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.LogoutScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.ProfileSecurityScreen
+import com.example.ui.screens.SignInChangeEmailScreen
 import com.example.ui.screens.SignUpScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.TransactionsScreen
@@ -107,6 +117,8 @@ object NavigationRoutes {
     const val FORGOT_PASSWORD = "forgot_password?email={email}"
     const val FORGOT_PASSWORD_BASE = "forgot_password"
     const val CHANGE_EMAIL = "change_email"
+    const val SIGN_IN_CHANGE_EMAIL = "signin_change_email?email={email}"
+    const val SIGN_IN_CHANGE_EMAIL_BASE = "signin_change_email"
     const val LOGOUT = "logout"
     const val HOME = "home"
     const val AIRTIME = "airtime"
@@ -118,9 +130,12 @@ object NavigationRoutes {
     const val PROFILE = "profile"
     const val DYNAMIC_ACCOUNT = "dynamic_account"
     const val DEVELOPERS_FORUM = "developers_forum"
+    const val COMMUNITY_FORUM = "community_forum"
 }
 
 class MainActivity : FragmentActivity() {
+    private val pendingNotificationTxRef = androidx.compose.runtime.mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (com.example.util.SecurityVault.isDynamicInstrumentationDetected()) {
@@ -131,17 +146,39 @@ class MainActivity : FragmentActivity() {
         }
         enableEdgeToEdge()
         NotificationHelper.createNotificationChannel(this)
+        handleNotificationIntent(intent)
 
         setContent {
             DanielVtuTheme {
-                MainAppContainer()
+                MainAppContainer(
+                    pendingNotificationTxRef = pendingNotificationTxRef.value,
+                    onConsumeNotificationTxRef = { pendingNotificationTxRef.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        val txRef = intent?.getStringExtra(NotificationHelper.EXTRA_TX_REF)?.trim()
+        if (!txRef.isNullOrBlank()) {
+            pendingNotificationTxRef.value = txRef
+            intent.removeExtra(NotificationHelper.EXTRA_TX_REF)
         }
     }
 }
 
 @Composable
-fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
+fun MainAppContainer(
+    viewModel: VtuViewModel = viewModel(),
+    pendingNotificationTxRef: String? = null,
+    onConsumeNotificationTxRef: () -> Unit = {}
+) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -167,6 +204,7 @@ fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
     val isPinActionLoading by viewModel.isPinActionLoading.collectAsState()
     val pinDialogError by viewModel.pinDialogError.collectAsState()
     val activeReceipt by viewModel.activeReceipt.collectAsState()
+    val isProcessingPurchase by viewModel.isProcessingPurchase.collectAsState()
     val alertBanner by viewModel.inAppAlertBanner.collectAsState()
     val showFundSheet by viewModel.showFundWalletSheet.collectAsState()
     val uiMessage by viewModel.uiMessage.collectAsState()
@@ -177,11 +215,45 @@ fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.toggleNotifications(true)
+            viewModel.sendNotificationsEnabledConfirmation()
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("Notification permission denied. Enable it in phone Settings to receive alerts.")
+            }
+        }
+    }
+
     LaunchedEffect(uiMessage) {
         uiMessage?.let {
             scope.launch {
                 snackbarHostState.showSnackbar(it)
                 viewModel.dismissUiMessage()
+            }
+        }
+    }
+
+    LaunchedEffect(pendingNotificationTxRef, isLoggedIn) {
+        if (isLoggedIn && !pendingNotificationTxRef.isNullOrBlank()) {
+            viewModel.openTransactionByReference(pendingNotificationTxRef)
+            onConsumeNotificationTxRef()
+        }
+    }
+
+    LaunchedEffect(isLoggedIn, notificationsEnabled) {
+        if (!isLoggedIn || !notificationsEnabled) return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !NotificationHelper.hasPostNotificationPermission(context)
+        ) {
+            val prefs = context.getSharedPreferences("daniel_vtu_notif_prefs", Context.MODE_PRIVATE)
+            val alreadyPrompted = prefs.getBoolean("asked_post_notifications_once", false)
+            if (!alreadyPrompted) {
+                prefs.edit().putBoolean("asked_post_notifications_once", true).apply()
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
     }
@@ -200,7 +272,7 @@ fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
 
         scope.launch {
             try {
-                val activeEmail = (currentUser?.email ?: authUser?.email)?.trim().orEmpty()
+                val activeEmail = (authUser?.email?.takeIf { it.isNotBlank() } ?: currentUser?.email)?.trim().orEmpty()
                 val authMetaName = try {
                     (authUser?.userMetadata?.get("fullname") ?: authUser?.userMetadata?.get("full_name"))?.let {
                         (it as? kotlinx.serialization.json.JsonPrimitive)?.content ?: it.toString().trim('"')
@@ -354,7 +426,7 @@ fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
                 navigateToHomeSafe()
             }
         } else {
-            if (cur != null && cur != NavigationRoutes.LOGIN && cur != NavigationRoutes.SIGN_UP && !cur.startsWith(NavigationRoutes.FORGOT_PASSWORD_BASE) && cur != NavigationRoutes.CHANGE_EMAIL && cur != NavigationRoutes.SPLASH) {
+            if (cur != null && cur != NavigationRoutes.LOGIN && cur != NavigationRoutes.SIGN_UP && !cur.startsWith(NavigationRoutes.FORGOT_PASSWORD_BASE) && cur != NavigationRoutes.CHANGE_EMAIL && !cur.startsWith(NavigationRoutes.SIGN_IN_CHANGE_EMAIL_BASE) && cur != NavigationRoutes.SPLASH) {
                 navigateToLoginSafe()
             }
         }
@@ -415,6 +487,7 @@ fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
         } else {
             val showBottomBar = isLoggedIn && currentRoute in listOf(
                 NavigationRoutes.HOME,
+                NavigationRoutes.COMMUNITY_FORUM,
                 NavigationRoutes.DEVELOPERS_FORUM,
                 NavigationRoutes.TRANSACTIONS,
                 NavigationRoutes.PROFILE
@@ -431,7 +504,8 @@ fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
                         ) {
                             val bottomItems = listOf(
                                 Triple(NavigationRoutes.HOME, "Home", Pair(Icons.Filled.Home, Icons.Outlined.Home)),
-                                Triple(NavigationRoutes.DEVELOPERS_FORUM, "Dev Forum", Pair(Icons.Filled.Code, Icons.Outlined.Code)),
+                                Triple(NavigationRoutes.COMMUNITY_FORUM, "Forum", Pair(Icons.Filled.Forum, Icons.Outlined.Forum)),
+                                Triple(NavigationRoutes.DEVELOPERS_FORUM, "Developers", Pair(Icons.Filled.Code, Icons.Outlined.Code)),
                                 Triple(NavigationRoutes.TRANSACTIONS, "History", Pair(Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong)),
                                 Triple(NavigationRoutes.PROFILE, "Security", Pair(Icons.Filled.Security, Icons.Outlined.Security))
                             )
@@ -516,8 +590,14 @@ fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
                                 launchSingleTop = true
                             }
                         },
-                        onNavigateToChangeEmail = {
-                            navController.navigate(NavigationRoutes.CHANGE_EMAIL) {
+                        onNavigateToChangeEmail = { prefilledEmail ->
+                            val encoded = android.net.Uri.encode(prefilledEmail.trim())
+                            val route = if (prefilledEmail.isNotBlank()) {
+                                "${NavigationRoutes.SIGN_IN_CHANGE_EMAIL_BASE}?email=$encoded"
+                            } else {
+                                NavigationRoutes.SIGN_IN_CHANGE_EMAIL_BASE
+                            }
+                            navController.navigate(route) {
                                 launchSingleTop = true
                             }
                         },
@@ -592,6 +672,25 @@ fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
                     )
                 }
 
+                composable(
+                    route = NavigationRoutes.SIGN_IN_CHANGE_EMAIL,
+                    arguments = listOf(
+                        navArgument("email") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = ""
+                        }
+                    )
+                ) { backStackEntry ->
+                    val prefilledEmail = backStackEntry.arguments?.getString("email").orEmpty()
+                    SignInChangeEmailScreen(
+                        initialEmail = prefilledEmail,
+                        onNavigateBack = {
+                            navigateBackSafe()
+                        }
+                    )
+                }
+
                 composable(NavigationRoutes.SIGN_UP) {
                     SignUpScreen(
                         viewModel = viewModel,
@@ -635,6 +734,7 @@ fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
                         onNavigateToProfile = { navController.navigate(NavigationRoutes.PROFILE) },
                         onNavigateToDynamicAccount = { navController.navigate(NavigationRoutes.DYNAMIC_ACCOUNT) },
                         onNavigateToDevelopersForum = { navController.navigate(NavigationRoutes.DEVELOPERS_FORUM) },
+                        onNavigateToCommunityForum = { navController.navigate(NavigationRoutes.COMMUNITY_FORUM) },
                         onOpenFundWallet = { viewModel.openFundWalletSheet() },
                         onSelectTransactionReceipt = {},
                         onDeleteTransactionReceipt = { tx -> viewModel.deleteTransaction(tx) },
@@ -723,7 +823,32 @@ fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
                         supabaseAnonKey = viewModel.supabaseAnonKey,
                         onToggleBiometric = { viewModel.toggleBiometric(it) },
                         onToggleAppLock = { viewModel.toggleAppLock(it) },
-                        onToggleNotifications = { viewModel.toggleNotifications(it) },
+                        onToggleNotifications = { enabled ->
+                            if (!enabled) {
+                                viewModel.toggleNotifications(false)
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !NotificationHelper.hasPostNotificationPermission(context)
+                            ) {
+                                val act = context as? Activity
+                                val prefs = context.getSharedPreferences("daniel_vtu_notif_prefs", Context.MODE_PRIVATE)
+                                val alreadyAsked = prefs.getBoolean("asked_post_notifications_once", false)
+                                val shouldShowRationale = act != null &&
+                                    ActivityCompat.shouldShowRequestPermissionRationale(act, Manifest.permission.POST_NOTIFICATIONS)
+                                if (alreadyAsked && !shouldShowRationale) {
+                                    viewModel.toggleNotifications(true)
+                                    NotificationHelper.openAppNotificationSettings(context)
+                                } else {
+                                    prefs.edit().putBoolean("asked_post_notifications_once", true).apply()
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            } else if (!NotificationHelper.areNotificationsAllowed(context)) {
+                                viewModel.toggleNotifications(true)
+                                NotificationHelper.openAppNotificationSettings(context)
+                            } else {
+                                viewModel.toggleNotifications(true)
+                                viewModel.sendNotificationsEnabledConfirmation()
+                            }
+                        },
                         onNavigateToCreatePin = { navController.navigate(NavigationRoutes.CREATE_PIN) },
                         onNavigateToChangePin = { navController.navigate(NavigationRoutes.CHANGE_PIN) },
                         hasTransactionPin = pinSetupState is PinSetupCheckState.HasPin,
@@ -758,6 +883,14 @@ fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
                     DevelopersForumScreen(
                         viewModel = viewModel,
                         currentUser = currentUser,
+                        onBack = { navigateBackSafe() }
+                    )
+                }
+
+                composable(NavigationRoutes.COMMUNITY_FORUM) {
+                    CommunityForumScreen(
+                        currentUser = currentUser,
+                        accessToken = viewModel.currentAccessToken,
                         onBack = { navigateBackSafe() }
                     )
                 }
@@ -833,6 +966,11 @@ fun MainAppContainer(viewModel: VtuViewModel = viewModel()) {
             onDismiss = { viewModel.dismissReceipt() },
             onDelete = { tx -> viewModel.deleteTransaction(tx) }
         )
+    }
+
+    // 2b. Circular app-logo loader shown while waiting for VTU purchase output
+    if (isProcessingPurchase) {
+        PurchaseLoadingOverlay()
     }
 
     // 3. Fund Wallet Bottom Sheet

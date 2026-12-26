@@ -939,14 +939,14 @@ export const ProfileSecurityPage: React.FC = () => {
           <div>
             <div className="flex items-center gap-2">
               <p className="text-sm font-bold text-slate-900 dark:text-white">
-                Developer Hub &amp; Forum
+                Developer Hub
               </p>
               <span className="rounded bg-[#F59E0B]/20 px-1.5 py-0.5 text-[9px] font-extrabold text-[#F59E0B]">
                 API
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-300">
-              Manage your API key, webhooks &amp; community discussions
+              Manage your API key, webhooks &amp; documentation
             </p>
           </div>
         </div>
@@ -1019,7 +1019,7 @@ export const ProfileSecurityPage: React.FC = () => {
 
       <div className="py-2 text-center">
         <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
-          Daniel VTU • Version 6.0.0
+          Daniel VTU • Version 7.0.0
         </p>
         <p className="text-[11px] text-slate-400 dark:text-slate-500">
           Secured with Supabase &amp; WebAuthn Biometrics

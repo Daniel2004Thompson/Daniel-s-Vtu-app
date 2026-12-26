@@ -15,8 +15,6 @@ import com.example.data.model.InAppNotification
 import com.example.data.model.NetworkProvider
 import com.example.data.model.SupabaseUser
 import com.example.data.model.UserApiKey
-import com.example.data.model.ForumTopic
-import com.example.data.model.ForumReply
 import com.example.data.remote.PinChangeOutcome
 import com.example.data.remote.PinVerifyOutcome
 import com.example.data.remote.SupabaseRealtimeClient
@@ -166,6 +164,10 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeReceipt = MutableStateFlow<TransactionEntity?>(null)
     val activeReceipt = _activeReceipt.asStateFlow()
 
+    // Shows circular app-logo loader while waiting for VTU purchase output
+    private val _isProcessingPurchase = MutableStateFlow(false)
+    val isProcessingPurchase = _isProcessingPurchase.asStateFlow()
+
     private var observedUserId: String? = repository.currentUser.value?.id
 
     init {
@@ -193,6 +195,7 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
         _flutterwaveError.value = null
         _pendingTransactionForAuth.value = null
         _activeReceipt.value = null
+        _isProcessingPurchase.value = false
         _inAppAlertBanner.value = null
         _showFundWalletSheet.value = false
         _apiKeyStatusMessage.value = null
@@ -200,6 +203,71 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
         _isLoadingApiKeyState.value = false
         _emailChangeStep.value = 1
         _pendingNewEmail.value = ""
+        lastObservedBalanceForCreditAlert = null
+        hasLoadedInitialBalance = false
+    }
+
+    @Volatile
+    private var lastObservedBalanceForCreditAlert: Double? = null
+
+    @Volatile
+    private var hasLoadedInitialBalance: Boolean = false
+
+    private fun notifyActivity(
+        title: String,
+        message: String,
+        tag: String = title,
+        transactionRef: String? = null,
+        showInAppBanner: Boolean = false
+    ) {
+        repository.addInAppNotification(
+            title = title,
+            message = message,
+            transactionRef = transactionRef
+        )
+        if (showInAppBanner) {
+            _inAppAlertBanner.value = InAppNotification(
+                id = transactionRef ?: "banner_${System.currentTimeMillis()}",
+                title = title,
+                message = message,
+                transactionRef = transactionRef
+            )
+        }
+        if (notificationsEnabled.value) {
+            NotificationHelper.showActivityNotification(
+                context = getApplication(),
+                title = title,
+                message = message,
+                tag = tag
+            )
+        }
+    }
+
+    fun sendNotificationsEnabledConfirmation() {
+        NotificationHelper.showActivityNotification(
+            context = getApplication(),
+            title = "Daniel VTU Alerts Active",
+            message = "You will now receive instant phone notifications for purchases, tokens, wallet credits, and security updates.",
+            tag = "notifications_enabled_confirmation"
+        )
+    }
+
+    fun openTransactionByReference(reference: String) {
+        val cleanRef = reference.trim()
+        if (cleanRef.isBlank()) return
+        val existing = repository.myTransactions.value.firstOrNull {
+            it.reference.equals(cleanRef, ignoreCase = true)
+        }
+        if (existing != null) {
+            _activeReceipt.value = existing
+            return
+        }
+        viewModelScope.launch {
+            repository.refreshMyTransactions(20)
+            repository.myTransactions.value.firstOrNull {
+                it.reference.equals(cleanRef, ignoreCase = true)
+            }?.let { _activeReceipt.value = it }
+        }
     }
 
     val supabaseAnonKey: String
@@ -246,6 +314,11 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.createDynamicVirtualAccount(userId, email, amount)
             res.onSuccess { data ->
                 _uiMessage.value = "Dynamic virtual account created: ${data.accountNumber}"
+                notifyActivity(
+                    title = "Dynamic Account Ready",
+                    message = "Transfer to ${data.accountNumber} (${data.bankName}) to fund your wallet.",
+                    tag = "dynamic_va_${data.accountNumber}"
+                )
                 onComplete(true, data.accountNumber)
             }.onFailure { err ->
                 _uiMessage.value = err.localizedMessage ?: "Failed to create dynamic account"
@@ -280,6 +353,18 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setLiveWalletBalance(balance: Double) {
+        val previous = lastObservedBalanceForCreditAlert
+        if (hasLoadedInitialBalance && previous != null && balance > previous + 0.99) {
+            val delta = balance - previous
+            notifyActivity(
+                title = "Wallet Credited!",
+                message = "₦%,.2f received. New balance: ₦%,.2f".format(delta, balance),
+                tag = "wallet_credit_${System.currentTimeMillis() / 10_000L}",
+                showInAppBanner = true
+            )
+        }
+        hasLoadedInitialBalance = true
+        lastObservedBalanceForCreditAlert = balance
         repository.setWalletBalance(balance)
     }
 
@@ -476,6 +561,11 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess {
                 _pinSetupState.value = PinSetupCheckState.HasPin
                 _uiMessage.value = "Transaction PIN created"
+                notifyActivity(
+                    title = "Transaction PIN Created",
+                    message = "Your 4-digit PIN is now active to protect your wallet and purchases.",
+                    tag = "pin_created"
+                )
                 onSuccess()
             }.onFailure { err ->
                 val msg = err.localizedMessage ?: "Failed to create PIN"
@@ -502,6 +592,11 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
             when (outcome) {
                 is PinChangeOutcome.Changed -> {
                     _uiMessage.value = "PIN changed"
+                    notifyActivity(
+                        title = "Transaction PIN Changed",
+                        message = "Your 4-digit transaction PIN was updated successfully.",
+                        tag = "pin_changed"
+                    )
                     onResult(true, "PIN changed")
                 }
                 is PinChangeOutcome.WrongOldPin -> {
@@ -842,6 +937,11 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val va = repository.generateAndAssignVirtualAccount()
                 _uiMessage.value = "Flutterwave account generated: ${va.accountNumber} (${va.bankName})"
+                notifyActivity(
+                    title = "Permanent Account Ready",
+                    message = "Account ${va.accountNumber} (${va.bankName}) is now linked to your wallet.",
+                    tag = "perm_va_${va.accountNumber}"
+                )
                 onSuccess(va)
             } catch (e: Exception) {
                 val err = e.localizedMessage ?: "Failed to generate virtual account"
@@ -1048,6 +1148,11 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
                     _passwordResetStep.value = 1
                     _authSuccessMessage.value = "Password updated successfully! You can now sign in."
                     _uiMessage.value = "Password reset complete!"
+                    notifyActivity(
+                        title = "Password Updated",
+                        message = "Your Daniel VTU account password was changed successfully.",
+                        tag = "password_updated"
+                    )
                     onSuccess()
                 }
                 is JanAuthResult.Error -> {
@@ -1115,6 +1220,11 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
                     _emailChangeStep.value = 1
                     _authSuccessMessage.value = "Email successfully changed to $newEmail!"
                     _uiMessage.value = "Email updated to $newEmail"
+                    notifyActivity(
+                        title = "Email Address Updated",
+                        message = "Your account email is now $newEmail.",
+                        tag = "email_updated"
+                    )
                     onSuccess()
                 }
                 is JanAuthResult.Error -> {
@@ -1201,10 +1311,17 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
                 val result = repository.withdrawFromWallet(amount)
                 if (result.isSuccess) {
                     val newBal = result.getOrNull() ?: walletBalance.value
+                    lastObservedBalanceForCreditAlert = newBal
                     repository.syncRemoteProfileBalance()
                     repository.refreshMyTransactions(20)
                     Toast.makeText(appContext, "₦%,.2f withdrawn successfully. New balance: ₦%,.2f".format(amount, newBal), Toast.LENGTH_LONG).show()
                     _uiMessage.value = "₦%,.2f withdrawn successfully".format(amount)
+                    notifyActivity(
+                        title = "Withdrawal Successful",
+                        message = "₦%,.2f withdrawn from your wallet. New balance: ₦%,.2f".format(amount, newBal),
+                        tag = "withdraw_${System.currentTimeMillis()}",
+                        showInAppBanner = true
+                    )
                     pendingWithdrawalSuccessCallback?.invoke()
                     pendingWithdrawalSuccessCallback = null
                     onComplete()
@@ -1245,8 +1362,15 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
                 val result = repository.refundFromWallet(amount, targetUserId, reason)
                 if (result.isSuccess) {
                     val remainder = result.getOrNull() ?: walletBalance.value
+                    lastObservedBalanceForCreditAlert = remainder
                     Toast.makeText(context, "₦%,.2f refunded. New balance: ₦%,.2f".format(amount, remainder), Toast.LENGTH_LONG).show()
                     _uiMessage.value = "₦%,.2f refunded. Remainder: ₦%,.2f".format(amount, remainder)
+                    notifyActivity(
+                        title = "Refund Processed",
+                        message = "₦%,.2f refunded. New balance: ₦%,.2f".format(amount, remainder),
+                        tag = "refund_${System.currentTimeMillis()}",
+                        showInAppBanner = true
+                    )
                     onSuccess(remainder)
                 } else {
                     val err = sanitizeUserFacingError(result.exceptionOrNull()?.message)
@@ -1328,8 +1452,9 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
             val requiredDashboardAmount = (pending.amount - pending.discount).coerceAtLeast(0.0)
             val userHasEnoughDashboardBalance = walletBalance.value >= requiredDashboardAmount
             _authLoading.value = true
-            val gsubzResult = try {
-                repository.executeGsubzVtu(
+            _isProcessingPurchase.value = true
+            try {
+                val gsubzResult = repository.executeGsubzVtu(
                     serviceType = pending.serviceType,
                     provider = pending.provider,
                     recipient = pending.recipient,
@@ -1340,11 +1465,8 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
                     serviceIdOverride = pending.serviceId,
                     userHasEnoughDashboardBalance = userHasEnoughDashboardBalance
                 )
-            } finally {
-                _authLoading.value = false
-            }
 
-            if (!gsubzResult.isSuccess && !gsubzResult.isPending) {
+                if (!gsubzResult.isSuccess && !gsubzResult.isPending) {
                 val rawErrMsg = gsubzResult.message.trim().ifBlank { "Purchase failed" }
                 val hasTopUpPrompt = rawErrMsg.contains("top up", ignoreCase = true) ||
                     rawErrMsg.contains("top-up", ignoreCase = true)
@@ -1370,6 +1492,20 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
                 _uiMessage.value = errMsg
                 Toast.makeText(getApplication(), errMsg, Toast.LENGTH_LONG).show()
                 val cleanRef = gsubzResult.transactionId.replace(Regex("GSUBZ-ERR-|GSUBZ-", RegexOption.IGNORE_CASE), "VTU-")
+                repository.addInAppNotification(
+                    title = "${pending.provider} Purchase Failed",
+                    message = "$errMsg • ${pending.recipient}",
+                    transactionRef = cleanRef
+                )
+                if (notificationsEnabled.value) {
+                    NotificationHelper.showTransactionNotification(
+                        context = getApplication(),
+                        title = "Purchase Failed",
+                        message = "${pending.title.ifBlank { "${pending.provider} ${pending.serviceType.replace('_', ' ')}" }} to ${pending.recipient}: $errMsg",
+                        reference = cleanRef,
+                        amount = requiredDashboardAmount
+                    )
+                }
                 repository.syncRemoteProfileBalance()
                 repository.refreshMyTransactions(20)
                 val historyFailedTx = repository.myTransactions.value.firstOrNull {
@@ -1477,18 +1613,34 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
             )
             _inAppAlertBanner.value = alert
             _activeReceipt.value = finalReceipt
+            repository.addInAppNotification(
+                title = alert.title,
+                message = alert.message,
+                transactionRef = finalReceipt.reference
+            )
             if (gsubzResult.isPending) {
                 _uiMessage.value = "Purchase is being confirmed"
+                if (notificationsEnabled.value) {
+                    NotificationHelper.showTransactionNotification(
+                        context = getApplication(),
+                        title = "Purchase Pending",
+                        message = "${pending.title.ifBlank { "${pending.provider} ${pending.serviceType.replace('_', ' ')}" }} to ${pending.recipient} is being confirmed.",
+                        reference = finalReceipt.reference,
+                        amount = finalReceipt.amount
+                    )
+                }
             } else if (notificationsEnabled.value) {
                 NotificationHelper.showTransactionNotification(
                     context = getApplication(),
                     title = "Transaction Successful!",
-                    message = "${pending.title} to ${pending.recipient} completed.",
+                    message = "${pending.title.ifBlank { "${pending.provider} ${pending.serviceType.replace('_', ' ')}" }} to ${pending.recipient} completed.",
                     reference = finalReceipt.reference,
                     amount = finalReceipt.amount,
                     token = if (pending.serviceType == "ELECTRICITY" || pending.serviceType == "EDUCATION") tokenOrDetails else null
                 )
             }
+            _isProcessingPurchase.value = false
+            _authLoading.value = false
             onComplete()
 
             viewModelScope.launch {
@@ -1518,6 +1670,10 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
             delay(6000)
             if (_inAppAlertBanner.value?.id == finalReceipt.reference) {
                 _inAppAlertBanner.value = null
+            }
+            } finally {
+                _isProcessingPurchase.value = false
+                _authLoading.value = false
             }
         }
     }
@@ -1665,7 +1821,6 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
     // ==========================================
 
     val userApiKey: StateFlow<UserApiKey?> = repository.currentUserApiKey
-    val forumTopics: StateFlow<List<ForumTopic>> = repository.forumTopics
 
     private val _isGeneratingApiKey = MutableStateFlow(false)
     val isGeneratingApiKey: StateFlow<Boolean> = _isGeneratingApiKey.asStateFlow()
@@ -1720,6 +1875,11 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
             if (result.isSuccess) {
                 val key = result.getOrNull() ?: ""
                 _apiKeyStatusMessage.value = "API Key generated and saved securely."
+                notifyActivity(
+                    title = "Developer API Key Created",
+                    message = "Your live API key was generated and stored securely on this device.",
+                    tag = "api_key_generated"
+                )
                 onComplete?.invoke(true, key)
             } else {
                 val err = sanitizeUserFacingError(result.exceptionOrNull()?.message)
@@ -1743,6 +1903,11 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
             if (result.isSuccess) {
                 val key = result.getOrNull() ?: ""
                 _apiKeyStatusMessage.value = "New API Key generated and saved securely."
+                notifyActivity(
+                    title = "API Key Regenerated",
+                    message = "Your previous developer API key has been replaced with a new key.",
+                    tag = "api_key_regenerated"
+                )
                 onComplete?.invoke(true, key)
             } else {
                 val err = sanitizeUserFacingError(result.exceptionOrNull()?.message)
@@ -1802,20 +1967,5 @@ class VtuViewModel(application: Application) : AndroidViewModel(application) {
     fun saveWebhookUrl(userId: String, url: String) {
         repository.saveWebhookUrl(userId, url)
     }
-
-    // ==========================================
-    // Developers Forum
-    // ==========================================
-
-    fun createForumTopic(title: String, content: String, category: String, authorName: String, authorEmail: String) {
-        repository.postForumTopic(title, content, category, authorName, authorEmail)
-    }
-
-    fun addForumReply(topicId: String, content: String, authorName: String) {
-        repository.addForumReply(topicId, content, authorName)
-    }
-
-    fun toggleLikeTopic(topicId: String) {
-        repository.toggleLikeTopic(topicId)
-    }
 }
+

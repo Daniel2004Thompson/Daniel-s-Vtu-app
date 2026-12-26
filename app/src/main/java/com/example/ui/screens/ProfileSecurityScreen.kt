@@ -124,13 +124,31 @@ fun ProfileSecurityScreen(
         mutableStateOf(com.example.data.repository.VtuRepository.sanitizeFullName(currentUser?.fullName, currentUser?.email))
     }
 
+    var liveAuthEmail by remember(currentUser?.id) {
+        mutableStateOf(
+            try {
+                com.example.auth.SupabaseInstance.client?.auth?.currentUserOrNull()?.email?.trim().orEmpty()
+            } catch (_: Throwable) { "" }
+        )
+    }
+
     androidx.compose.runtime.LaunchedEffect(currentUser?.id, currentUser?.email) {
         onRefreshRemoteProfile?.invoke()
         val supabase = com.example.auth.SupabaseInstance.client
-        val authUser = try { supabase?.auth?.currentUserOrNull() } catch (_: Throwable) { null }
+        val authUser = try {
+            supabase?.auth?.retrieveUserForCurrentSession(updateSession = true)
+        } catch (_: Throwable) {
+            try { supabase?.auth?.currentUserOrNull() } catch (_: Throwable) { null }
+        }
+        val fetchedAuthEmail = authUser?.email?.trim()?.takeIf {
+            it.isNotBlank() && !it.equals("null", ignoreCase = true)
+        }
+        if (!fetchedAuthEmail.isNullOrBlank()) {
+            liveAuthEmail = fetchedAuthEmail
+        }
         val userId = authUser?.id
             ?: currentUser?.id?.takeIf { it.isNotBlank() && it != "usr_guest" && it != "usr_default" }
-        val activeEmail = (currentUser?.email ?: authUser?.email)?.trim().orEmpty()
+        val activeEmail = (fetchedAuthEmail ?: currentUser?.email)?.trim().orEmpty()
         val isValidUuid = !userId.isNullOrBlank() && userId.length == 36 && userId.count { it == '-' } == 4
         if (!isValidUuid || userId.isNullOrBlank()) {
             liveFetchedPhone = null
@@ -215,7 +233,7 @@ fun ProfileSecurityScreen(
         liveFetchedName.takeIf { it.isNotBlank() } ?: currentUser?.fullName,
         currentUser?.email
     )
-    val userEmail = currentUser?.email ?: ""
+    val userEmail = liveAuthEmail.takeIf { it.isNotBlank() } ?: currentUser?.email ?: ""
     val userPhone = liveFetchedPhone ?: com.example.data.repository.VtuRepository.sanitizeRealPhone(currentUser?.phone)
     val detectedProvider = com.example.data.model.NetworkProvider.detectFromPhone(userPhone ?: "")
     val providerLabel = com.example.data.model.NetworkProvider.detectProviderName(userPhone)
@@ -883,7 +901,7 @@ fun ProfileSecurityScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Developer Hub & Forum",
+                                text = "Developer Hub",
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.bodyLarge
                             )
@@ -903,14 +921,14 @@ fun ProfileSecurityScreen(
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Manage your API key, webhooks & community discussions",
+                            text = "Manage your API key, webhooks & documentation",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "Open Developer Forum",
+                        contentDescription = "Open Developer Hub",
                         tint = VtuGreenPrimary,
                         modifier = Modifier.size(20.dp)
                     )
@@ -986,7 +1004,7 @@ fun ProfileSecurityScreen(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "Daniel VTU • Version 6.0.0",
+                        text = "Daniel VTU • Version 7.0.0",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

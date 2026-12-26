@@ -7,6 +7,7 @@ import {
   Info,
   Landmark,
   Menu,
+  MessageSquare,
   Moon,
   Plus,
   Receipt,
@@ -22,6 +23,7 @@ import { AppLockOverlay } from './components/AppLockOverlay';
 import { DanielVtuLogo } from './components/BrandBadges';
 import { FundWalletModal } from './components/FundWalletModal';
 import { PinAuthorizeModal, SetTransactionPinModal } from './components/PinPromptModal';
+import { PurchaseLoadingOverlay } from './components/PurchaseLoadingOverlay';
 import { TransactionReceiptModal } from './components/TransactionReceiptModal';
 import { UserAvatar } from './components/UserAvatar';
 import { WithdrawModal } from './components/WithdrawModal';
@@ -30,6 +32,7 @@ import { formatCompactNaira } from './data/catalog';
 import { AirtimePage } from './pages/AirtimePage';
 import { AuthPage } from './pages/AuthPage';
 import { BillsPage } from './pages/BillsPage';
+import { CommunityForumPage } from './pages/CommunityForumPage';
 import { DataPage } from './pages/DataPage';
 import { DeveloperHubPage } from './pages/DeveloperHubPage';
 import { DynamicAccountPage } from './pages/DynamicAccountPage';
@@ -45,6 +48,7 @@ const NAV_ITEMS: { id: AppPage; label: string; icon: React.ComponentType<{ class
   { id: 'bills', label: 'Bills', icon: Bolt },
   { id: 'dynamic', label: 'Dynamic Acct', icon: Landmark },
   { id: 'transactions', label: 'History', icon: Receipt },
+  { id: 'forum', label: 'Forum', icon: MessageSquare },
   { id: 'developer', label: 'Developers', icon: Terminal },
   { id: 'security', label: 'Security', icon: Shield },
 ];
@@ -246,6 +250,7 @@ const MainShell: React.FC = () => {
               {currentPage === 'dynamic' && <DynamicAccountPage />}
               {currentPage === 'transactions' && <TransactionsPage />}
               {currentPage === 'notifications' && <NotificationsPage />}
+              {currentPage === 'forum' && <CommunityForumPage />}
               {currentPage === 'developer' && <DeveloperHubPage />}
               {currentPage === 'security' && <ProfileSecurityPage />}
             </main>
@@ -259,6 +264,7 @@ const MainShell: React.FC = () => {
           <PinAuthorizeModal />
           <SetTransactionPinModal />
           <TransactionReceiptModal />
+          <PurchaseLoadingOverlay />
           <FundWalletModal />
           <WithdrawModal />
           <AppLockOverlay />

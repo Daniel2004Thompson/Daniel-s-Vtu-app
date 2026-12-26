@@ -22,8 +22,6 @@ import com.example.data.remote.GsubzOrderResult
 import com.example.data.remote.GsubzVtuService
 import com.example.data.remote.SupabaseAuthClient
 import com.example.data.model.UserApiKey
-import com.example.data.model.ForumTopic
-import com.example.data.model.ForumReply
 import java.util.UUID
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -1136,12 +1134,9 @@ class VtuRepository(
     )
     val notificationsEnabled = _notificationsEnabled.asStateFlow()
 
-    // Developer API Keys & Forum
+    // Developer API Keys
     private val _currentUserApiKey = MutableStateFlow<UserApiKey?>(null)
     val currentUserApiKey = _currentUserApiKey.asStateFlow()
-
-    private val _forumTopics = MutableStateFlow<List<ForumTopic>>(emptyList())
-    val forumTopics = _forumTopics.asStateFlow()
 
     private val _inAppNotifications = MutableStateFlow<List<InAppNotification>>(emptyList())
     val inAppNotifications = _inAppNotifications.asStateFlow()
@@ -1299,7 +1294,6 @@ class VtuRepository(
             )
         }
 
-        initForumTopics()
         secureApiKeyStorage.removeLegacySharedEntries()
     }
 
@@ -2075,6 +2069,26 @@ class VtuRepository(
         return transactionPinClient.changeTransactionPin(oldPin = oldPin, newPin = newPin, accessToken = token)
     }
 
+    fun addInAppNotification(
+        title: String,
+        message: String,
+        transactionRef: String? = null,
+        id: String? = null
+    ) {
+        val cleanId = id?.takeIf { it.isNotBlank() }
+            ?: transactionRef?.takeIf { it.isNotBlank() }
+            ?: "notif_${System.currentTimeMillis()}_${_inAppNotifications.value.size}"
+        val item = InAppNotification(
+            id = cleanId,
+            title = title,
+            message = message,
+            timestamp = System.currentTimeMillis(),
+            isRead = false,
+            transactionRef = transactionRef
+        )
+        _inAppNotifications.value = (listOf(item) + _inAppNotifications.value.filterNot { it.id == cleanId }).take(50)
+    }
+
     fun markNotificationRead(id: String) {
         _inAppNotifications.value = _inAppNotifications.value.map {
             if (it.id == id) it.copy(isRead = true) else it
@@ -2597,9 +2611,13 @@ class VtuRepository(
                 !it.equals("null", ignoreCase = true) && it.isNotBlank()
             }
 
+            val resolvedAuthEmail = currentAuthUser?.email?.trim()?.takeIf {
+                it.isNotBlank() && !it.equals("null", ignoreCase = true)
+            } ?: email.trim()
+
             val user = SupabaseUser(
                 id = realUserId,
-                email = email.trim(),
+                email = resolvedAuthEmail,
                 fullName = resolvedFullName,
                 phone = dbPhone,
                 nin = dbNinHash,
@@ -2617,7 +2635,7 @@ class VtuRepository(
             com.example.ui.components.ProfilePictureStore.syncAvatarFromUsersRow(
                 context = context,
                 userId = realUserId,
-                email = email.trim(),
+                email = resolvedAuthEmail,
                 remoteAvatarUrl = dbAvatarUrl
             )
         }
@@ -3096,60 +3114,55 @@ class VtuRepository(
 
         val http = com.example.data.remote.ApiNetworkClient.okHttpClient
 
-        // 1. Check if public.users row already exists
+        // 1. Check if public.users row already exists (never overwrite an existing row's email)
         var usersRowExists = false
-        if (!forceUpsert) {
-            try {
-                val checkReq = Request.Builder()
-                    .url("$baseUrl/rest/v1/users?select=id,wallet_balance&id=eq.$cleanUid&limit=1")
-                    .addHeader("apikey", anonKey)
-                    .addHeader("Authorization", bearer)
-                    .get()
-                    .build()
-                http.newCall(checkReq).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val arr = JSONArray(resp.body?.string().orEmpty().ifBlank { "[]" })
-                        usersRowExists = arr.length() > 0 && !arr.getJSONObject(0).isNull("wallet_balance")
-                    }
+        try {
+            val checkReq = Request.Builder()
+                .url("$baseUrl/rest/v1/users?select=id,wallet_balance&id=eq.$cleanUid&limit=1")
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", bearer)
+                .get()
+                .build()
+            http.newCall(checkReq).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val arr = JSONArray(resp.body?.string().orEmpty().ifBlank { "[]" })
+                    usersRowExists = arr.length() > 0
                 }
-            } catch (_: Throwable) {}
-        }
+            }
+        } catch (_: Throwable) {}
 
-        if (usersRowExists && !forceUpsert) {
+        if (usersRowExists) {
             lastVerifiedUserRecordUid = cleanUid
             lastVerifiedUserRecordAtMs = System.currentTimeMillis()
             return@withContext
         }
 
-        if (!usersRowExists || forceUpsert) {
-            try {
-                val insertUsersJson = JSONObject().apply {
-                    put("id", cleanUid)
-                    put("email", cleanEmail)
-                    if (!cleanPhone.isNullOrBlank()) {
-                        put("phone", cleanPhone)
-                    }
-                    if (!usersRowExists) {
-                        put("wallet_balance", _walletBalance.value.coerceAtLeast(0.0))
-                    }
+        // Insert only if the row does not exist; ignore-duplicates ensures public.users.email is never modified
+        try {
+            val insertUsersJson = JSONObject().apply {
+                put("id", cleanUid)
+                put("email", cleanEmail)
+                if (!cleanPhone.isNullOrBlank()) {
+                    put("phone", cleanPhone)
                 }
-                val upsertUsersReq = Request.Builder()
-                    .url("$baseUrl/rest/v1/users?on_conflict=id")
-                    .addHeader("apikey", anonKey)
-                    .addHeader("Authorization", bearer)
-                    .addHeader("Content-Type", "application/json")
-                    .addHeader("Prefer", "resolution=merge-duplicates,return=minimal")
-                    .post(insertUsersJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
-                val upserted = http.newCall(upsertUsersReq).execute().use { upsertResp ->
-                    upsertResp.isSuccessful
-                }
-                if (upserted) {
-                    lastVerifiedUserRecordUid = cleanUid
-                    lastVerifiedUserRecordAtMs = System.currentTimeMillis()
-                }
-            } catch (_: Throwable) {}
-        }
+                put("wallet_balance", _walletBalance.value.coerceAtLeast(0.0))
+            }
+            val insertUsersReq = Request.Builder()
+                .url("$baseUrl/rest/v1/users?on_conflict=id")
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", bearer)
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Prefer", "resolution=ignore-duplicates,return=minimal")
+                .post(insertUsersJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            val inserted = http.newCall(insertUsersReq).execute().use { insertResp ->
+                insertResp.isSuccessful
+            }
+            if (inserted) {
+                lastVerifiedUserRecordUid = cleanUid
+                lastVerifiedUserRecordAtMs = System.currentTimeMillis()
+            }
+        } catch (_: Throwable) {}
     }
 
     private suspend fun fetchSafeUsersRow(
@@ -3236,12 +3249,27 @@ class VtuRepository(
         if (!_isLoggedIn.value) return
         val user = _currentUser.value
         val supabase = SupabaseInstance.client
-        val authUser = try { supabase?.auth?.currentUserOrNull() } catch (_: Throwable) { null }
+        val authUser = try {
+            supabase?.auth?.retrieveUserForCurrentSession(updateSession = true)
+        } catch (_: Throwable) {
+            try { supabase?.auth?.currentUserOrNull() } catch (_: Throwable) { null }
+        }
         val authUid = authUser?.id
             ?: com.example.util.JwtUtils.getUserIdFromJwt(currentAccessToken)
-        if (!authUid.isNullOrBlank() && user != null && user.id != authUid) {
-            _currentUser.value = user.copy(id = authUid)
-            prefs.edit().putString(KEY_USER_ID, authUid).apply()
+        val authEmail = authUser?.email?.trim()?.takeIf {
+            it.isNotBlank() && !it.equals("null", ignoreCase = true)
+        }
+        if (user != null && ((!authUid.isNullOrBlank() && user.id != authUid) || (!authEmail.isNullOrBlank() && user.email != authEmail))) {
+            val nextId = authUid?.takeIf { it.isNotBlank() } ?: user.id
+            val nextEmail = authEmail ?: user.email
+            val updatedAuthUser = user.copy(id = nextId, email = nextEmail)
+            _currentUser.value = updatedAuthUser
+            prefs.edit()
+                .putString(KEY_USER_ID, nextId)
+                .putString(KEY_USER_EMAIL, nextEmail)
+                .putString("key_user_email_$nextId", nextEmail)
+                .apply()
+            persistCurrentUserToLocalDatabase(updatedAuthUser)
         }
         val userId = authUid
             ?: user?.id?.takeIf { it.isNotBlank() && it != "usr_guest" && it != "usr_default" }
@@ -3252,9 +3280,9 @@ class VtuRepository(
             ?: authUser?.userMetadata?.get("full_name")?.toString()?.trim('"')?.trim())?.takeIf {
             it.isNotBlank() && !it.equals("null", ignoreCase = true)
         }
-        val activeEmail = user?.email?.takeIf { it.isNotBlank() } ?: authUser?.email
+        val activeEmail = authEmail ?: user?.email?.takeIf { it.isNotBlank() }
 
-        // 1. Direct Supabase query on public.users by id (and email fallback for fullname)
+        // 1. Direct Supabase query on public.users by id (never overrides displayed auth email)
         if (supabase != null) {
             try {
                 val data = fetchSafeUsersRow(supabase, userId, activeEmail)
@@ -3330,6 +3358,7 @@ class VtuRepository(
                             ).ifBlank { null }
                         } else null
                         val updated = cur.copy(
+                            email = authEmail ?: cur.email,
                             phone = remotePhone,
                             fullName = resolvedName,
                             virtualAccountNumber = remoteVa,
@@ -4625,176 +4654,5 @@ class VtuRepository(
             _currentUserApiKey.value = current.copy(webhookUrl = webhookUrl)
         }
     }
-
-    // ==========================================
-    // Developers Forum
-    // ==========================================
-
-    fun initForumTopics() {
-        if (_forumTopics.value.isEmpty()) {
-            _forumTopics.value = createInitialForumTopics()
-        }
-    }
-
-    fun postForumTopic(
-        title: String,
-        content: String,
-        category: String,
-        authorName: String,
-        authorEmail: String
-    ): ForumTopic {
-        val dateStr = SimpleDateFormat("MMM dd • HH:mm", Locale.getDefault()).format(Date())
-        val newTopic = ForumTopic(
-            id = "topic_" + UUID.randomUUID().toString().take(8),
-            authorName = authorName,
-            authorEmail = authorEmail,
-            title = title,
-            content = content,
-            category = category,
-            timestamp = dateStr,
-            likesCount = 0,
-            repliesCount = 0,
-            isPinned = false,
-            isLikedByMe = false,
-            replies = emptyList()
-        )
-        _forumTopics.value = listOf(newTopic) + _forumTopics.value
-        return newTopic
-    }
-
-    fun addForumReply(topicId: String, content: String, authorName: String): Boolean {
-        val dateStr = SimpleDateFormat("MMM dd • HH:mm", Locale.getDefault()).format(Date())
-        val reply = ForumReply(
-            id = "reply_" + UUID.randomUUID().toString().take(8),
-            authorName = authorName,
-            authorRole = "Verified Developer",
-            content = content,
-            timestamp = dateStr
-        )
-        _forumTopics.value = _forumTopics.value.map { topic ->
-            if (topic.id == topicId) {
-                topic.copy(
-                    repliesCount = topic.repliesCount + 1,
-                    replies = topic.replies + reply
-                )
-            } else topic
-        }
-        return true
-    }
-
-    fun toggleLikeTopic(topicId: String) {
-        _forumTopics.value = _forumTopics.value.map { topic ->
-            if (topic.id == topicId) {
-                val newLiked = !topic.isLikedByMe
-                val newLikes = if (newLiked) topic.likesCount + 1 else (topic.likesCount - 1).coerceAtLeast(0)
-                topic.copy(isLikedByMe = newLiked, likesCount = newLikes)
-            } else topic
-        }
-    }
-
-    private fun createInitialForumTopics(): List<ForumTopic> {
-        return listOf(
-            ForumTopic(
-                id = "topic_official_guide",
-                authorName = "VTU Support Team",
-                authorEmail = "support@danielvtu.com",
-                title = "Official Guide: Authenticating & using your VTU API key",
-                content = "Welcome to the Daniel VTU Developer Ecosystem! Every registered account has a unique secret API key. Pass it in your HTTP header as:\nAuthorization: Bearer vtu_live_YOUR_KEY\n\nAll endpoints support real-time vending for MTN, Airtel, GLO, 9mobile airtime, SME data bundles, electricity tokens, and Cable TV recharge. Responses are JSON with HTTP 200 on success.",
-                category = "API & Authentication",
-                timestamp = "Yesterday",
-                likesCount = 24,
-                repliesCount = 3,
-                isPinned = true,
-                isLikedByMe = true,
-                replies = listOf(
-                    ForumReply(
-                        id = "rep_1",
-                        authorName = "Alex Chen",
-                        authorRole = "Verified Developer",
-                        content = "Tested the balance endpoint with cURL and it returned instantly! Latency is awesome.",
-                        timestamp = "Yesterday"
-                    ),
-                    ForumReply(
-                        id = "rep_2",
-                        authorName = "Chidi K.",
-                        authorRole = "Verified Developer",
-                        content = "Does the API support custom webhook retry limits when our listener server is down?",
-                        timestamp = "10 hours ago"
-                    ),
-                    ForumReply(
-                        id = "rep_3",
-                        authorName = "VTU Support Team",
-                        authorRole = "Admin / Support",
-                        content = "@Chidi K. Yes! Our webhook dispatcher retries up to 5 times with exponential backoff (1m, 5m, 15m, 30m, 1h).",
-                        timestamp = "8 hours ago"
-                    )
-                )
-            ),
-            ForumTopic(
-                id = "topic_webhook_verification",
-                authorName = "Sarah O.",
-                authorEmail = "sarah.dev@gmail.com",
-                title = "Automated SME Data Vending with Node.js & Express Webhook",
-                content = "Sharing our boilerplate for anyone building an automated VTU storefront! We set up a POST route to /api/v1/data/purchase using Axios with Authorization: Bearer {vtu_key}. The data is credited within 3-5 seconds and we acknowledge with 200 OK. Happy to answer questions for Node.js developers.",
-                category = "Airtime & Data API",
-                timestamp = "2 days ago",
-                likesCount = 18,
-                repliesCount = 2,
-                isPinned = false,
-                isLikedByMe = false,
-                replies = listOf(
-                    ForumReply(
-                        id = "rep_4",
-                        authorName = "Tunde Dev",
-                        authorRole = "Verified Developer",
-                        content = "Thanks Sarah! Which planId did you use for MTN 1GB SME?",
-                        timestamp = "1 day ago"
-                    ),
-                    ForumReply(
-                        id = "rep_5",
-                        authorName = "Sarah O.",
-                        authorRole = "Verified Developer",
-                        content = "Use plan code 'mtn_sme_1gb' with amount 280. It works like a charm!",
-                        timestamp = "1 day ago"
-                    )
-                )
-            ),
-            ForumTopic(
-                id = "topic_webhook_signatures",
-                authorName = "Fola Adebayo",
-                authorEmail = "fola.backend@tech.io",
-                title = "Best practices: Webhook URL setup & Wallet funding events",
-                content = "Tip for all new developers: Enter your callback endpoint in the Webhook URL field right under your API Key. Whenever your wallet gets funded via Flutterwave MFB or Dynamic Virtual Account transfer, Daniel VTU delivers a ping with event: 'wallet.funded' and the credit amount so your app updates user balances in real time.",
-                category = "Webhooks & Callbacks",
-                timestamp = "3 days ago",
-                likesCount = 15,
-                repliesCount = 1,
-                isPinned = false,
-                isLikedByMe = true,
-                replies = listOf(
-                    ForumReply(
-                        id = "rep_6",
-                        authorName = "VTU Support Team",
-                        authorRole = "Admin / Support",
-                        content = "Spot on Fola! Remember to respond with HTTP 200 quickly so the webhook queue doesn't re-queue the notification.",
-                        timestamp = "2 days ago"
-                    )
-                )
-            ),
-            ForumTopic(
-                id = "topic_troubleshooting_rates",
-                authorName = "Emmanuel K.",
-                authorEmail = "emmanuel.code@domain.com",
-                title = "Rate Limits & Error 429 prevention on High Volume",
-                content = "For developers processing high-volume bulk airtime or data campaigns, the default rate limit is 60 requests/minute. If you need higher burst limits for nationwide campaigns, leave a note here or contact support to raise your account tier.",
-                category = "Troubleshooting",
-                timestamp = "4 days ago",
-                likesCount = 9,
-                repliesCount = 0,
-                isPinned = false,
-                isLikedByMe = false,
-                replies = emptyList()
-            )
-        )
-    }
 }
+

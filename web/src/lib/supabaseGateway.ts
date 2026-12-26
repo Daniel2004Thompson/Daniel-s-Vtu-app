@@ -287,7 +287,7 @@ export async function gatewayRequest<T = unknown>(
       skipAuthHeader: true,
       accessTokenOverride: null,
     });
-  } else if (res.status === 401 && isProtected) {
+  } else if (res.status === 401 && isProtected && !options.accessTokenOverride) {
     const lower = res.rawText.toLowerCase();
     if (
       lower.includes('invalid jwt') ||

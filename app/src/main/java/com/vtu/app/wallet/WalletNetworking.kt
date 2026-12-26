@@ -827,7 +827,7 @@ fun GenerateVirtualAccountScreen(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "Daniel's VTU - Funding Account",
+            text = "Daniel VTU - Funding Account",
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(bottom = 16.dp)

@@ -3,11 +3,10 @@ import {
   gatewayRequest,
   getValidAccessToken,
 } from '../lib/supabaseGateway';
-import { ForumTopic, UserApiKey } from '../types/vtu';
+import { UserApiKey } from '../types/vtu';
 
 const API_KEY_STORAGE_PREFIX = 'daniel_vtu_api_key_';
 const WEBHOOK_STORAGE_PREFIX = 'daniel_vtu_webhook_';
-const FORUM_STORAGE_KEY = 'daniel_vtu_forum_topics_v1';
 
 function formatCreatedAt(raw: unknown): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
@@ -189,82 +188,5 @@ export async function saveWebhookUrl(userId: string, webhookUrl: string): Promis
     });
   } catch {
     // non-fatal if column not present on api_clients
-  }
-}
-
-const SEEDED_FORUM_TOPICS: ForumTopic[] = [
-  {
-    id: 'topic_official_guide',
-    authorName: 'VTU Support Team',
-    authorEmail: 'support@danielvtu.com',
-    title: 'Official Guide: Authenticating & using your VTU API key',
-    content:
-      'Welcome to the Daniel VTU Developer Ecosystem! Every registered account has a unique secret API key. Pass it in your HTTP header as:\nAuthorization: Bearer vtu_live_YOUR_KEY\n\nAll endpoints support real-time vending for MTN, Airtel, GLO, 9mobile airtime, SME data bundles, electricity tokens, and Cable TV recharge.',
-    category: 'API & Authentication',
-    timestamp: 'Pinned • Official',
-    likesCount: 24,
-    repliesCount: 2,
-    isPinned: true,
-    isLikedByMe: false,
-    replies: [
-      {
-        id: 'rep_1',
-        authorName: 'Chidi K.',
-        authorRole: 'Verified Developer',
-        content: 'Does the API support custom webhook retry limits when our listener server is down?',
-        timestamp: '2d ago',
-      },
-      {
-        id: 'rep_2',
-        authorName: 'VTU Support Team',
-        authorRole: 'Admin',
-        content:
-          '@Chidi K. Yes! Our webhook dispatcher retries up to 5 times with exponential backoff (1m, 5m, 15m, 30m, 1h).',
-        timestamp: '2d ago',
-      },
-    ],
-  },
-  {
-    id: 'topic_webhook_signatures',
-    authorName: 'Fola Adebayo',
-    authorEmail: 'fola@fintech.ng',
-    title: 'Best practices for handling asynchronous VTU transaction callbacks',
-    content:
-      'For high-volume data vending, always return HTTP 200 OK immediately on your webhook endpoint before running heavy database updates, and verify the transaction reference against your order log.',
-    category: 'Webhooks & Callbacks',
-    timestamp: '1d ago',
-    likesCount: 15,
-    repliesCount: 1,
-    isPinned: false,
-    isLikedByMe: false,
-    replies: [
-      {
-        id: 'rep_3',
-        authorName: 'VTU Support Team',
-        authorRole: 'Admin',
-        content:
-          'Spot on Fola! Responding quickly with HTTP 200 keeps your webhook queue clean and prevents duplicate retries.',
-        timestamp: '1d ago',
-      },
-    ],
-  },
-];
-
-export function loadForumTopics(): ForumTopic[] {
-  try {
-    const raw = localStorage.getItem(FORUM_STORAGE_KEY);
-    if (!raw) return SEEDED_FORUM_TOPICS;
-    const parsed = JSON.parse(raw) as ForumTopic[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : SEEDED_FORUM_TOPICS;
-  } catch {
-    return SEEDED_FORUM_TOPICS;
-  }
-}
-
-export function saveForumTopics(topics: ForumTopic[]): void {
-  try {
-    localStorage.setItem(FORUM_STORAGE_KEY, JSON.stringify(topics));
-  } catch {
-    // ignore storage limits
   }
 }

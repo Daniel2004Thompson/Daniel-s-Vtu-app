@@ -4,9 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,25 +28,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeveloperMode
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,8 +84,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.model.ForumReply
-import com.example.data.model.ForumTopic
 import com.example.data.model.SupabaseUser
 import com.example.data.model.UserApiKey
 import com.example.ui.theme.VtuCyan
@@ -144,19 +132,14 @@ fun DevelopersForumScreen(
     }
 
     val userApiKey by viewModel.userApiKey.collectAsState()
-    val forumTopics by viewModel.forumTopics.collectAsState()
     val isGeneratingApiKey by viewModel.isGeneratingApiKey.collectAsState()
     val apiKeyStatusMessage by viewModel.apiKeyStatusMessage.collectAsState()
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
-    val tabTitles = listOf("API Credentials", "Developers Forum", "API Documentation")
+    val tabTitles = listOf("API Credentials", "API Documentation")
 
     var showApiKeyRevealed by remember { mutableStateOf(false) }
     var showRegenerateConfirmDialog by remember { mutableStateOf(false) }
-    var showNewTopicDialog by remember { mutableStateOf(false) }
-    var selectedCategoryFilter by remember { mutableStateOf("All") }
-    var expandedTopicId by remember { mutableStateOf<String?>(null) }
-    var replyTextByTopic by remember { mutableStateOf(mapOf<String, String>()) }
 
     var webhookInput by remember { mutableStateOf(userApiKey?.webhookUrl ?: "") }
     LaunchedEffect(userApiKey?.webhookUrl) {
@@ -195,7 +178,7 @@ fun DevelopersForumScreen(
                             )
                         }
                         Text(
-                            text = "API Keys, Webhooks & Community Forum",
+                            text = "API Keys, Webhooks & Documentation",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -241,8 +224,7 @@ fun DevelopersForumScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 when (index) {
                                     0 -> Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    1 -> Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    2 -> Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    1 -> Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(16.dp))
                                 }
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
@@ -328,36 +310,7 @@ fun DevelopersForumScreen(
                     )
                 }
                 1 -> {
-                    // TAB 2: DEVELOPERS FORUM
-                    DevelopersForumTab(
-                        topics = forumTopics,
-                        currentUser = currentUser,
-                        selectedCategory = selectedCategoryFilter,
-                        onSelectCategory = { selectedCategoryFilter = it },
-                        onNewTopicClick = { showNewTopicDialog = true },
-                        expandedTopicId = expandedTopicId,
-                        onToggleExpandTopic = { id ->
-                            expandedTopicId = if (expandedTopicId == id) null else id
-                        },
-                        replyTextByTopic = replyTextByTopic,
-                        onReplyTextChange = { topicId, text ->
-                            replyTextByTopic = replyTextByTopic + (topicId to text)
-                        },
-                        onSubmitReply = { topicId ->
-                            val text = replyTextByTopic[topicId]?.trim() ?: ""
-                            if (text.isNotBlank()) {
-                                viewModel.addForumReply(topicId, text, userName)
-                                replyTextByTopic = replyTextByTopic - topicId
-                                Toast.makeText(context, "Reply posted!", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onToggleLike = { topicId ->
-                            viewModel.toggleLikeTopic(topicId)
-                        }
-                    )
-                }
-                2 -> {
-                    // TAB 3: API DOCUMENTATION & QUICKSTART
+                    // TAB 2: API DOCUMENTATION & QUICKSTART
                     ApiDocumentationTab(
                         apiKey = userApiKey?.apiKey ?: "vtu_live_YOUR_SECRET_KEY",
                         onCopySnippet = { snippet, label -> copyToClipboard(snippet, label) }
@@ -413,24 +366,6 @@ fun DevelopersForumScreen(
                 TextButton(onClick = { showRegenerateConfirmDialog = false }) {
                     Text("Cancel")
                 }
-            }
-        )
-    }
-
-    // Dialog: Create New Forum Topic
-    if (showNewTopicDialog) {
-        NewForumTopicDialog(
-            onDismiss = { showNewTopicDialog = false },
-            onSubmit = { title, content, category ->
-                viewModel.createForumTopic(
-                    title = title,
-                    content = content,
-                    category = category,
-                    authorName = userName,
-                    authorEmail = userEmail
-                )
-                showNewTopicDialog = false
-                Toast.makeText(context, "Topic posted to Developers Forum!", Toast.LENGTH_SHORT).show()
             }
         )
     }
@@ -1164,510 +1099,7 @@ fun ApiKeyCredentialsPage(
 }
 
 // ==========================================
-// TAB 2: DEVELOPERS FORUM
-// ==========================================
-@Composable
-fun DevelopersForumTab(
-    topics: List<ForumTopic>,
-    currentUser: SupabaseUser?,
-    selectedCategory: String,
-    onSelectCategory: (String) -> Unit,
-    onNewTopicClick: () -> Unit,
-    expandedTopicId: String?,
-    onToggleExpandTopic: (String) -> Unit,
-    replyTextByTopic: Map<String, String>,
-    onReplyTextChange: (String, String) -> Unit,
-    onSubmitReply: (String) -> Unit,
-    onToggleLike: (String) -> Unit
-) {
-    val categories = listOf("All", "API & Authentication", "Airtime & Data API", "Webhooks & Callbacks", "Troubleshooting")
-
-    val filteredTopics = if (selectedCategory == "All") {
-        topics
-    } else {
-        topics.filter { it.category == selectedCategory }
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Forum Welcome & Ask Question Button
-        item {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = VtuGreenLight
-                ),
-                shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, VtuGreenPrimary.copy(alpha = 0.2f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Developers Community",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = VtuGreenDark
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Ask questions, share webhook scripts & troubleshoot API integrations.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VtuNavyPrimary
-                        )
-                    }
-
-                    Button(
-                        onClick = onNewTopicClick,
-                        colors = ButtonDefaults.buttonColors(containerColor = VtuGreenPrimary),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.testTag("new_topic_btn")
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("New Topic", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        // Category Filter Chips
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                categories.forEach { cat ->
-                    FilterChip(
-                        selected = selectedCategory == cat,
-                        onClick = { onSelectCategory(cat) },
-                        label = { Text(cat, fontSize = 12.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = VtuGreenPrimary,
-                            selectedLabelColor = Color.White
-                        )
-                    )
-                }
-            }
-        }
-
-        // Topics List
-        items(filteredTopics, key = { it.id }) { topic ->
-            ForumTopicCard(
-                topic = topic,
-                isExpanded = expandedTopicId == topic.id,
-                onToggleExpand = { onToggleExpandTopic(topic.id) },
-                replyText = replyTextByTopic[topic.id] ?: "",
-                onReplyTextChange = { onReplyTextChange(topic.id, it) },
-                onSubmitReply = { onSubmitReply(topic.id) },
-                onToggleLike = { onToggleLike(topic.id) }
-            )
-        }
-    }
-}
-
-@Composable
-fun ForumTopicCard(
-    topic: ForumTopic,
-    isExpanded: Boolean,
-    onToggleExpand: () -> Unit,
-    replyText: String,
-    onReplyTextChange: (String) -> Unit,
-    onSubmitReply: () -> Unit,
-    onToggleLike: () -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(14.dp),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (topic.isPinned) VtuGoldAccent.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("forum_topic_${topic.id}")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp)
-        ) {
-            // Header: Author + Category + Pin
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(if (topic.isPinned) VtuGoldAccent else VtuNavyCard),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = topic.authorName.take(1).uppercase(),
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = topic.authorName,
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            if (topic.isPinned) {
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Surface(
-                                    color = VtuGoldAccent.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(
-                                        text = "STAFF",
-                                        color = VtuGoldAccent,
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = topic.timestamp,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (topic.isPinned) {
-                        Icon(
-                            imageVector = Icons.Default.PushPin,
-                            contentDescription = "Pinned",
-                            tint = VtuGoldAccent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = topic.category,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Title
-            Text(
-                text = topic.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Content preview / full
-            Text(
-                text = topic.content,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                maxLines = if (isExpanded) Int.MAX_VALUE else 3
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Action row: Likes, Replies, View Thread
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Like button
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { onToggleLike() }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (topic.isLikedByMe) Icons.Filled.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = "Like",
-                            tint = if (topic.isLikedByMe) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "${topic.likesCount}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (topic.isLikedByMe) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(16.dp))
-
-                    // Comment count
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { onToggleExpand() }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ChatBubbleOutline,
-                            contentDescription = "Replies",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "${topic.repliesCount} ${if (topic.repliesCount == 1) "reply" else "replies"}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                TextButton(
-                    onClick = onToggleExpand,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                ) {
-                    Text(
-                        text = if (isExpanded) "Hide Thread" else "View Thread",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = VtuGreenPrimary
-                    )
-                }
-            }
-
-            // Expanded Replies & Reply Input
-            AnimatedVisibility(
-                visible = isExpanded,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp)
-                ) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    if (topic.replies.isEmpty()) {
-                        Text(
-                            text = "No replies yet. Be the first developer to reply!",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    } else {
-                        topic.replies.forEach { reply ->
-                            ForumReplyItem(reply = reply)
-                            Spacer(modifier = Modifier.height(8.dp))
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Reply Input Field
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = replyText,
-                            onValueChange = onReplyTextChange,
-                            placeholder = { Text("Write a developer reply...", fontSize = 12.sp) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        IconButton(
-                            onClick = onSubmitReply,
-                            enabled = replyText.isNotBlank(),
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(if (replyText.isNotBlank()) VtuGreenPrimary else Color.LightGray)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send Reply",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ForumReplyItem(reply: ForumReply) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = reply.authorName,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                        color = if (reply.authorRole.contains("Admin", ignoreCase = true)) VtuGoldAccent.copy(alpha = 0.2f) else VtuGreenPrimary.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = reply.authorRole.uppercase(),
-                            color = if (reply.authorRole.contains("Admin", ignoreCase = true)) VtuGoldAccent else VtuGreenDark,
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = reply.timestamp,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = reply.content,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
-}
-
-// Dialog: New Topic
-@Composable
-fun NewForumTopicDialog(
-    onDismiss: () -> Unit,
-    onSubmit: (title: String, content: String, category: String) -> Unit
-) {
-    var title by remember { mutableStateOf("") }
-    var content by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf("API & Authentication") }
-    val categories = listOf("API & Authentication", "Airtime & Data API", "Webhooks & Callbacks", "Troubleshooting")
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text("Create Forum Topic", fontWeight = FontWeight.Bold)
-        },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text("Category", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    categories.forEach { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            label = { Text(cat, fontSize = 11.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = VtuGreenPrimary,
-                                selectedLabelColor = Color.White
-                            )
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Topic Title") },
-                    placeholder = { Text("e.g. How to verify webhook signature in Python") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
-                    label = { Text("Description / Question") },
-                    placeholder = { Text("Provide details, error codes, or snippets...") },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (title.isNotBlank() && content.isNotBlank()) {
-                        onSubmit(title.trim(), content.trim(), selectedCategory)
-                    }
-                },
-                enabled = title.isNotBlank() && content.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = VtuGreenPrimary)
-            ) {
-                Text("Post Topic")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
-}
-
-// ==========================================
-// TAB 3: API DOCUMENTATION & QUICKSTART
+// TAB 2: API DOCUMENTATION & QUICKSTART
 // ==========================================
 @Composable
 fun ApiDocumentationTab(

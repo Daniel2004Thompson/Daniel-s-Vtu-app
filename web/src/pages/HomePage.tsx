@@ -518,17 +518,39 @@ export const HomePage: React.FC = () => {
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-bold">Developer Hub &amp; Forum</h3>
+                    <h3 className="text-sm font-bold">Developer Hub</h3>
                     <span className="rounded bg-[#F59E0B] px-1.5 py-0.5 text-[9px] font-extrabold text-black">
                       API KEYS
                     </span>
                   </div>
                   <p className="text-xs text-slate-300">
-                    Generate your secret API key • Webhooks &amp; Forum
+                    Generate your secret API key • Webhooks &amp; Docs
                   </p>
                 </div>
               </div>
               <ArrowRight className="h-4 w-4 shrink-0 text-[#00B074]" />
+            </div>
+          </div>
+
+          <div
+            onClick={() => setCurrentPage('forum')}
+            className="cursor-pointer rounded-2xl border border-slate-200 bg-white p-4 transition hover:border-[#00875A]/50 hover:shadow-sm dark:border-[#334E68]/70 dark:bg-[#102A43]"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#E8F8F2] text-[#00875A] dark:bg-emerald-950/60 dark:text-[#00B074]">
+                  <MessageCircle className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Community Forum
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-300">
+                    Announcements, integrations &amp; troubleshooting
+                  </p>
+                </div>
+              </div>
+              <ArrowRight className="h-4 w-4 shrink-0 text-[#00875A] dark:text-[#00B074]" />
             </div>
           </div>
 

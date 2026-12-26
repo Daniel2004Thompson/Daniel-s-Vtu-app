@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -26,6 +26,13 @@ import {
   verifySignInOtp,
   verifySignUpOtp,
 } from '../services/authService';
+import {
+  requestTempEmailChange,
+  signInTempEmailChangeSession,
+  signOutTempEmailChangeSessionLocal,
+  type TempEmailChangeSession,
+  verifyBothTempEmailChangeCodes,
+} from '../services/signInEmailChangeService';
 
 type AuthMode =
   | 'signin'
@@ -34,7 +41,10 @@ type AuthMode =
   | 'signup_otp'
   | 'forgot'
   | 'forgot_otp'
-  | 'forgot_new_pw';
+  | 'forgot_new_pw'
+  | 'change_email'
+  | 'change_email_otp'
+  | 'change_email_done';
 
 export const AuthPage: React.FC = () => {
   const { onAuthSessionEstablished, showToast } = useApp();
@@ -54,12 +64,71 @@ export const AuthPage: React.FC = () => {
   const [error, setError] = useState('');
   const [infoBanner, setInfoBanner] = useState('');
 
+  // Isolated in-memory state for the Sign In "Change email?" flow (never persisted)
+  const [changeCurrentEmail, setChangeCurrentEmail] = useState('');
+  const [changePassword, setChangePassword] = useState('');
+  const [changeNewEmail, setChangeNewEmail] = useState('');
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  const [currentEmailCode, setCurrentEmailCode] = useState('');
+  const [newEmailCode, setNewEmailCode] = useState('');
+  const [currentCodeVerified, setCurrentCodeVerified] = useState(false);
+  const [newCodeVerified, setNewCodeVerified] = useState(false);
+  const [confirmedUpdatedEmail, setConfirmedUpdatedEmail] = useState('');
+  const tempEmailSessionRef = useRef<TempEmailChangeSession | null>(null);
+  const [activeTempEmails, setActiveTempEmails] = useState<{ current: string; next: string }>({
+    current: '',
+    next: '',
+  });
+
   const detectedPhoneNet = phone ? detectNetworkFromPhone(phone) : null;
   const isDuplicateEmailError = error.toLowerCase().includes('already been registered');
+
+  const clearTempEmailSessionLocal = () => {
+    const token = tempEmailSessionRef.current?.accessToken;
+    tempEmailSessionRef.current = null;
+    if (token) {
+      void signOutTempEmailChangeSessionLocal(token);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      const token = tempEmailSessionRef.current?.accessToken;
+      tempEmailSessionRef.current = null;
+      if (token) {
+        void signOutTempEmailChangeSessionLocal(token);
+      }
+    };
+  }, []);
 
   const resetMessages = () => {
     setError('');
     setInfoBanner('');
+  };
+
+  const openChangeEmailFlow = () => {
+    resetMessages();
+    setChangeCurrentEmail(email.trim());
+    setChangePassword('');
+    setChangeNewEmail('');
+    setShowChangePassword(false);
+    setCurrentEmailCode('');
+    setNewEmailCode('');
+    setCurrentCodeVerified(false);
+    setNewCodeVerified(false);
+    setConfirmedUpdatedEmail('');
+    setMode('change_email');
+  };
+
+  const exitChangeEmailFlow = () => {
+    clearTempEmailSessionLocal();
+    resetMessages();
+    setCurrentEmailCode('');
+    setNewEmailCode('');
+    setCurrentCodeVerified(false);
+    setNewCodeVerified(false);
+    setChangePassword('');
+    setMode('signin');
   };
 
   const handleSignInSubmit = async (e: React.FormEvent) => {
@@ -231,6 +300,141 @@ export const AuthPage: React.FC = () => {
     }
   };
 
+  const handleChangeEmailRequestCodes = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    const cleanCurrent = changeCurrentEmail.trim();
+    const cleanNew = changeNewEmail.trim();
+    if (!cleanCurrent || !cleanCurrent.includes('@')) {
+      setError('Please enter a valid current email address.');
+      return;
+    }
+    if (!changePassword) {
+      setError('Please enter your password.');
+      return;
+    }
+    if (!cleanNew || !cleanNew.includes('@')) {
+      setError('Please enter a valid new email address.');
+      return;
+    }
+    if (cleanCurrent.toLowerCase() === cleanNew.toLowerCase()) {
+      setError('New email address must be different from your current email.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      clearTempEmailSessionLocal();
+      const signInRes = await signInTempEmailChangeSession(cleanCurrent, changePassword, cleanNew);
+      if (!signInRes.ok) {
+        setError(signInRes.error);
+        return;
+      }
+      tempEmailSessionRef.current = signInRes.session;
+
+      const reqRes = await requestTempEmailChange(signInRes.session, cleanNew);
+      if (!reqRes.ok) {
+        clearTempEmailSessionLocal();
+        setError(reqRes.error);
+        return;
+      }
+
+      setActiveTempEmails({ current: cleanCurrent, next: cleanNew });
+      setCurrentEmailCode('');
+      setNewEmailCode('');
+      setCurrentCodeVerified(false);
+      setNewCodeVerified(false);
+      setInfoBanner(`Verification codes have been sent to ${cleanCurrent} and ${cleanNew}.`);
+      setMode('change_email_otp');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyChangeEmailCodes = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    const session = tempEmailSessionRef.current;
+    if (!session) {
+      setError('Your temporary verification session expired. Please try again.');
+      setMode('change_email');
+      return;
+    }
+    if (!currentCodeVerified && currentEmailCode.trim().length < 4) {
+      setError(`Please enter the verification code sent to ${session.currentEmail}.`);
+      return;
+    }
+    if (!newCodeVerified && newEmailCode.trim().length < 4) {
+      setError(`Please enter the verification code sent to ${session.newEmail}.`);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const outcome = await verifyBothTempEmailChangeCodes(
+        session,
+        currentEmailCode.trim(),
+        newEmailCode.trim(),
+        currentCodeVerified,
+        newCodeVerified
+      );
+      tempEmailSessionRef.current = outcome.updatedSession;
+      setCurrentCodeVerified(outcome.currentVerified);
+      setNewCodeVerified(outcome.newVerified);
+
+      const confirmedMatches =
+        outcome.confirmedAuthEmail?.trim().toLowerCase() ===
+        outcome.updatedSession.newEmail.trim().toLowerCase();
+
+      if (outcome.currentVerified && outcome.newVerified && confirmedMatches) {
+        const finalEmail = outcome.confirmedAuthEmail?.trim() || outcome.updatedSession.newEmail;
+        const tokenToClose = outcome.updatedSession.accessToken;
+        tempEmailSessionRef.current = null;
+        await signOutTempEmailChangeSessionLocal(tokenToClose);
+        setConfirmedUpdatedEmail(finalEmail);
+        setEmail(finalEmail);
+        setPassword('');
+        setChangePassword('');
+        setMode('change_email_done');
+      } else {
+        setError(
+          outcome.errorMessage ||
+            'Your account email has not changed yet. Please verify both codes or resend.'
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendChangeEmailCodes = async () => {
+    const session = tempEmailSessionRef.current;
+    if (!session) {
+      setError('Your temporary verification session expired. Please try again.');
+      setMode('change_email');
+      return;
+    }
+    setResending(true);
+    resetMessages();
+    try {
+      const res = await requestTempEmailChange(session, session.newEmail);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setCurrentEmailCode('');
+      setNewEmailCode('');
+      setCurrentCodeVerified(false);
+      setNewCodeVerified(false);
+      setInfoBanner(
+        `Fresh verification codes were requested for ${session.currentEmail} and ${session.newEmail}.`
+      );
+      showToast('Verification codes resent!', 'info');
+    } finally {
+      setResending(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F7F9FC] dark:bg-[#0A192F] lg:grid lg:grid-cols-2">
       {/* Left Brand Showcase Panel */}
@@ -307,10 +511,21 @@ export const AuthPage: React.FC = () => {
             mode === 'signup_otp' ||
             mode === 'forgot' ||
             mode === 'forgot_otp' ||
-            mode === 'forgot_new_pw') && (
+            mode === 'forgot_new_pw' ||
+            mode === 'change_email' ||
+            mode === 'change_email_otp' ||
+            mode === 'change_email_done') && (
             <button
               type="button"
               onClick={() => {
+                if (
+                  mode === 'change_email' ||
+                  mode === 'change_email_otp' ||
+                  mode === 'change_email_done'
+                ) {
+                  exitChangeEmailFlow();
+                  return;
+                }
                 resetMessages();
                 setMode(mode === 'signup_otp' ? 'signup' : 'signin');
               }}
@@ -349,6 +564,15 @@ export const AuthPage: React.FC = () => {
                       placeholder="you@example.com"
                       className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-4 text-sm font-medium outline-none focus:border-[#00875A] dark:border-slate-700 dark:bg-slate-900/60 dark:text-white"
                     />
+                  </div>
+                  <div className="mt-1.5 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={openChangeEmailFlow}
+                      className="text-xs font-bold text-[#00875A] hover:underline"
+                    >
+                      Change email?
+                    </button>
                   </div>
                 </div>
 
@@ -780,6 +1004,222 @@ export const AuthPage: React.FC = () => {
                 </button>
               </form>
             </>
+          )}
+
+          {mode === 'change_email' && (
+            <>
+              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#E8F8F2] text-[#00875A] dark:bg-emerald-950">
+                <Mail className="h-6 w-6" />
+              </div>
+              <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                Change Your Email
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-300">
+                Confirm your current email, password, and new email. You will stay signed out until
+                you sign in again.
+              </p>
+
+              <form onSubmit={handleChangeEmailRequestCodes} className="mt-5 space-y-4">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Current Email
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
+                    <input
+                      type="email"
+                      required
+                      value={changeCurrentEmail}
+                      onChange={(e) => setChangeCurrentEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-4 text-sm font-medium outline-none focus:border-[#00875A] dark:border-slate-700 dark:bg-slate-900/60 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
+                    <input
+                      type={showChangePassword ? 'text' : 'password'}
+                      required
+                      value={changePassword}
+                      onChange={(e) => setChangePassword(e.target.value)}
+                      placeholder="Enter your current password"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-10 text-sm font-medium outline-none focus:border-[#00875A] dark:border-slate-700 dark:bg-slate-900/60 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowChangePassword((s) => !s)}
+                      aria-label={showChangePassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
+                    >
+                      {showChangePassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    New Email
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
+                    <input
+                      type="email"
+                      required
+                      value={changeNewEmail}
+                      onChange={(e) => setChangeNewEmail(e.target.value)}
+                      placeholder="new@example.com"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-4 text-sm font-medium outline-none focus:border-[#00875A] dark:border-slate-700 dark:bg-slate-900/60 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                {error && (
+                  <div className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-600 dark:bg-red-950/50 dark:text-red-300">
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full rounded-xl bg-[#00875A] py-3 text-sm font-bold text-white shadow-md shadow-emerald-900/15 transition hover:bg-[#005A3C] disabled:opacity-50"
+                >
+                  {loading ? 'Sending Verification Codes...' : 'Send Verification Code'}
+                </button>
+                <button
+                  type="button"
+                  onClick={exitChangeEmailFlow}
+                  className="w-full rounded-xl border border-slate-200 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800/60"
+                >
+                  Cancel
+                </button>
+              </form>
+            </>
+          )}
+
+          {mode === 'change_email_otp' && (
+            <>
+              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#E8F8F2] text-[#00875A] dark:bg-emerald-950">
+                <ShieldCheck className="h-6 w-6" />
+              </div>
+              <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                Verify Both Email Codes
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-300">
+                {infoBanner ||
+                  'Enter both verification codes sent to your current and new email addresses.'}
+              </p>
+
+              <form onSubmit={handleVerifyChangeEmailCodes} className="mt-5 space-y-4">
+                <div>
+                  <label className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    <span className="break-all">
+                      Code sent to {activeTempEmails.current || changeCurrentEmail.trim()}
+                    </span>
+                    {currentCodeVerified && (
+                      <CheckCircle2 className="ml-2 h-4 w-4 shrink-0 text-[#00875A]" />
+                    )}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={8}
+                    disabled={currentCodeVerified || loading}
+                    value={currentEmailCode}
+                    onChange={(e) => setCurrentEmailCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Enter 6-digit code"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center font-mono text-lg font-bold tracking-[0.35em] outline-none focus:border-[#00875A] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900/60 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    <span className="break-all">
+                      Code sent to {activeTempEmails.next || changeNewEmail.trim()}
+                    </span>
+                    {newCodeVerified && (
+                      <CheckCircle2 className="ml-2 h-4 w-4 shrink-0 text-[#00875A]" />
+                    )}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={8}
+                    disabled={newCodeVerified || loading}
+                    value={newEmailCode}
+                    onChange={(e) => setNewEmailCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Enter 6-digit code"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center font-mono text-lg font-bold tracking-[0.35em] outline-none focus:border-[#00875A] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900/60 dark:text-white"
+                  />
+                </div>
+
+                {error && (
+                  <div className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-600 dark:bg-red-950/50 dark:text-red-300">
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading || resending}
+                  className="w-full rounded-xl bg-[#00875A] py-3 text-sm font-bold text-white shadow-md shadow-emerald-900/15 hover:bg-[#005A3C] disabled:opacity-50"
+                >
+                  {loading ? 'Verifying...' : 'Verify & Update Email'}
+                </button>
+
+                <div className="flex items-center justify-between pt-1 text-xs">
+                  <button
+                    type="button"
+                    disabled={resending || loading}
+                    onClick={handleResendChangeEmailCodes}
+                    className="inline-flex items-center gap-1 font-bold text-[#00875A] hover:underline disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${resending ? 'animate-spin' : ''}`} />
+                    {resending ? 'Resending...' : 'Resend Codes'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={exitChangeEmailFlow}
+                    className="font-semibold text-slate-500 hover:underline dark:text-slate-300"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </>
+          )}
+
+          {mode === 'change_email_done' && (
+            <div className="space-y-4 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#E8F8F2] text-[#00875A] dark:bg-emerald-950">
+                <CheckCircle2 className="h-8 w-8" />
+              </div>
+              <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                Email updated
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-300">
+                Your sign-in email has been updated to{' '}
+                <span className="font-bold text-[#00875A]">{confirmedUpdatedEmail}</span>. You can
+                now sign in with your new email address.
+              </p>
+              <button
+                type="button"
+                onClick={exitChangeEmailFlow}
+                className="w-full rounded-xl bg-[#00875A] py-3 text-sm font-bold text-white shadow-md shadow-emerald-900/15 hover:bg-[#005A3C]"
+              >
+                Back to Sign In
+              </button>
+            </div>
           )}
         </div>
       </div>

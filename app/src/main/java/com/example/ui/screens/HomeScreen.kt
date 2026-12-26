@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -141,6 +142,7 @@ fun HomeScreen(
     onNavigateToProfile: () -> Unit = {},
     onNavigateToDynamicAccount: () -> Unit = {},
     onNavigateToDevelopersForum: () -> Unit = {},
+    onNavigateToCommunityForum: () -> Unit = {},
     onOpenFundWallet: () -> Unit = {},
     onSelectTransactionReceipt: (TransactionEntity) -> Unit = {},
     onDeleteTransactionReceipt: ((TransactionEntity) -> Unit)? = null,
@@ -1214,7 +1216,7 @@ fun HomeScreen(
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = "Developer Hub & Forum",
+                                        text = "Developer Hub",
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                         color = Color.White
                                     )
@@ -1233,7 +1235,7 @@ fun HomeScreen(
                                     }
                                 }
                                 Text(
-                                    text = "Generate your secret API key • Webhooks & Forum",
+                                    text = "Generate your secret API key • Webhooks & Docs",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.75f)
                                 )
@@ -1241,7 +1243,62 @@ fun HomeScreen(
                         }
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = "Open Developer Forum",
+                            contentDescription = "Open Developer Hub",
+                            tint = VtuGreenPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onNavigateToCommunityForum() }
+                        .testTag("service_community_forum")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(VtuGreenPrimary.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ChatBubbleOutline,
+                                    contentDescription = "Community Forum",
+                                    tint = VtuGreenPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Community Forum",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    text = "Announcements, integrations & troubleshooting",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Open Community Forum",
                             tint = VtuGreenPrimary,
                             modifier = Modifier.size(20.dp)
                         )

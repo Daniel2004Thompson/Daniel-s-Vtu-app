@@ -19,6 +19,7 @@ export type AppPage =
   | 'dynamic'
   | 'transactions'
   | 'notifications'
+  | 'forum'
   | 'developer'
   | 'security';
 
@@ -183,29 +184,6 @@ export interface UserApiKey {
   isActive: boolean;
   existsOnServer: boolean;
   hasLocalKey: boolean;
-}
-
-export interface ForumReply {
-  id: string;
-  authorName: string;
-  authorRole: string;
-  content: string;
-  timestamp: string;
-}
-
-export interface ForumTopic {
-  id: string;
-  authorName: string;
-  authorEmail: string;
-  title: string;
-  content: string;
-  category: string;
-  timestamp: string;
-  likesCount: number;
-  repliesCount: number;
-  isPinned: boolean;
-  isLikedByMe: boolean;
-  replies: ForumReply[];
 }
 
 export interface PurchaseExecutionPayload {

@@ -554,7 +554,7 @@ export async function fetchUserProfileAndHistory(options?: {
 
   const meta = ((liveAuthUser || session?.user)?.user_metadata || {}) as Record<string, unknown>;
   const resolvedId = cleanStr(row?.id || profileRow?.id) || userId;
-  const resolvedEmail = cleanStr(row?.email || profileRow?.email) || email;
+  const resolvedEmail = cleanStr(liveAuthUser?.email) || email;
 
   const rawFullName =
     cleanStr(profileRow?.full_name || row?.full_name || row?.fullname || row?.name) ||

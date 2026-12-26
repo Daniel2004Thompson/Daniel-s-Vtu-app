@@ -5,13 +5,9 @@ import {
   Copy,
   Eye,
   EyeOff,
-  Heart,
   Key,
-  MessageSquare,
   Play,
-  Plus,
   RefreshCw,
-  Send,
   Share2,
   Terminal,
   X,
@@ -19,16 +15,14 @@ import {
 import { useApp } from '../context/AppContext';
 import {
   generateOrRegenerateApiKey,
-  loadForumTopics,
-  saveForumTopics,
   saveWebhookUrl,
   syncApiKeyState,
 } from '../services/developerService';
-import { ForumTopic, UserApiKey } from '../types/vtu';
+import { UserApiKey } from '../types/vtu';
 
 export const DeveloperHubPage: React.FC = () => {
   const { profile, showToast } = useApp();
-  const [activeTab, setActiveTab] = useState<'credentials' | 'forum' | 'docs'>('credentials');
+  const [activeTab, setActiveTab] = useState<'credentials' | 'docs'>('credentials');
 
   // Credentials state
   const [apiKeyState, setApiKeyState] = useState<UserApiKey | null>(null);
@@ -43,16 +37,6 @@ export const DeveloperHubPage: React.FC = () => {
   // Test API Simulator state
   const [isTestingApi, setIsTestingApi] = useState(false);
   const [testApiResult, setTestApiResult] = useState<string | null>(null);
-
-  // Forum state
-  const [topics, setTopics] = useState<ForumTopic[]>(() => loadForumTopics());
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [replyByTopic, setReplyByTopic] = useState<Record<string, string>>({});
-  const [newTopicOpen, setNewTopicOpen] = useState(false);
-  const [newTitle, setNewTitle] = useState('');
-  const [newContent, setNewContent] = useState('');
-  const [newCategory, setNewCategory] = useState('API & Authentication');
 
   // Docs state
   const [docLang, setDocLang] = useState<'curl' | 'python' | 'node' | 'fetch'>('curl');
@@ -170,76 +154,6 @@ export const DeveloperHubPage: React.FC = () => {
     }, 800);
   };
 
-  const updateTopics = (next: ForumTopic[]) => {
-    setTopics(next);
-    saveForumTopics(next);
-  };
-
-  const toggleLike = (topicId: string) => {
-    updateTopics(
-      topics.map((t) =>
-        t.id === topicId
-          ? {
-              ...t,
-              isLikedByMe: !t.isLikedByMe,
-              likesCount: !t.isLikedByMe ? t.likesCount + 1 : Math.max(0, t.likesCount - 1),
-            }
-          : t
-      )
-    );
-  };
-
-  const submitReply = (topicId: string) => {
-    const text = (replyByTopic[topicId] || '').trim();
-    if (!text) return;
-    updateTopics(
-      topics.map((t) =>
-        t.id === topicId
-          ? {
-              ...t,
-              repliesCount: t.repliesCount + 1,
-              replies: [
-                ...t.replies,
-                {
-                  id: `rep_${Date.now()}`,
-                  authorName: profile?.fullName || 'Developer',
-                  authorRole: 'Verified Developer',
-                  content: text,
-                  timestamp: 'Just now',
-                },
-              ],
-            }
-          : t
-      )
-    );
-    setReplyByTopic((prev) => ({ ...prev, [topicId]: '' }));
-    showToast('Reply posted!', 'success');
-  };
-
-  const submitNewTopic = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newTitle.trim() || !newContent.trim()) return;
-    const topic: ForumTopic = {
-      id: `topic_${Date.now()}`,
-      authorName: profile?.fullName || 'Developer',
-      authorEmail: profile?.email || '',
-      title: newTitle.trim(),
-      content: newContent.trim(),
-      category: newCategory,
-      timestamp: 'Just now',
-      likesCount: 0,
-      repliesCount: 0,
-      isPinned: false,
-      isLikedByMe: false,
-      replies: [],
-    };
-    updateTopics([topic, ...topics]);
-    setNewTitle('');
-    setNewContent('');
-    setNewTopicOpen(false);
-    showToast('Topic posted to Developers Forum!', 'success');
-  };
-
   const keyForDocs = apiKeyState?.apiKey || 'vtu_live_YOUR_SECRET_KEY';
   const snippets: Record<typeof docLang, string> = {
     curl: `curl -X POST https://api.danielvtu.com/v1/airtime/topup \\\n  -H "Authorization: Bearer ${keyForDocs}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"network":"MTN","phone":"08031234567","amount":1000}'`,
@@ -250,34 +164,22 @@ export const DeveloperHubPage: React.FC = () => {
 
   const existsOnServer = apiKeyState?.existsOnServer === true;
   const hasLocalKey = Boolean(existsOnServer && apiKeyState?.hasLocalKey && apiKeyState?.apiKey);
-  const forumCategories = [
-    'All',
-    'API & Authentication',
-    'Airtime & Data API',
-    'Webhooks & Callbacks',
-    'Troubleshooting',
-  ];
-  const filteredTopics =
-    selectedCategory === 'All'
-      ? topics
-      : topics.filter((t) => t.category === selectedCategory);
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
         <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">
-          Developer Hub &amp; Forum
+          Developer Hub
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-300">
-          Manage your live VTU secret key, webhook listeners, API quickstart, and community Q&amp;A
+          Manage your live VTU secret key, webhook listeners, and API quickstart
         </p>
       </div>
 
       {/* Sub-navigation Tabs */}
-      <div className="grid grid-cols-3 gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 dark:border-[#334E68] dark:bg-[#102A43]">
+      <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 dark:border-[#334E68] dark:bg-[#102A43]">
         {[
           { id: 'credentials' as const, label: 'API Key', icon: Key },
-          { id: 'forum' as const, label: 'Dev Forum', icon: MessageSquare },
           { id: 'docs' as const, label: 'API Docs', icon: Code2 },
         ].map((tab) => (
           <button
@@ -560,134 +462,7 @@ export const DeveloperHubPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: DEVELOPERS FORUM */}
-      {activeTab === 'forum' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1.5">
-              {forumCategories.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
-                    selectedCategory === cat
-                      ? 'bg-[#00875A] text-white'
-                      : 'bg-slate-200/70 text-slate-700 hover:bg-slate-200 dark:bg-[#102A43] dark:text-slate-300'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => setNewTopicOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#00875A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#005A3C]"
-            >
-              <Plus className="h-3.5 w-3.5" /> New Topic
-            </button>
-          </div>
-
-          {filteredTopics.map((topic) => {
-            const expanded = expandedId === topic.id;
-            return (
-              <div
-                key={topic.id}
-                className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-[#334E68]/80 dark:bg-[#102A43]"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="rounded-full bg-[#E8F8F2] px-2.5 py-0.5 text-[10px] font-bold text-[#00875A] dark:bg-emerald-950 dark:text-emerald-300">
-                    {topic.category}
-                  </span>
-                  <span className="text-[11px] text-slate-400">{topic.timestamp}</span>
-                </div>
-                <h3 className="mt-2 text-sm font-extrabold text-slate-900 dark:text-white">
-                  {topic.title}
-                </h3>
-                <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  {topic.content}
-                </p>
-
-                <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs dark:border-[#334E68]/60">
-                  <div className="flex items-center gap-4">
-                    <button
-                      type="button"
-                      onClick={() => toggleLike(topic.id)}
-                      className={`inline-flex items-center gap-1 font-bold ${
-                        topic.isLikedByMe ? 'text-red-500' : 'text-slate-500 dark:text-slate-300'
-                      }`}
-                    >
-                      <Heart className="h-4 w-4" /> {topic.likesCount}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setExpandedId(expanded ? null : topic.id)}
-                      className="inline-flex items-center gap-1 font-bold text-slate-500 dark:text-slate-300"
-                    >
-                      <MessageSquare className="h-4 w-4" /> {topic.repliesCount} replies
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setExpandedId(expanded ? null : topic.id)}
-                    className="font-bold text-[#00B074] hover:underline"
-                  >
-                    {expanded ? 'Hide Thread' : 'View Thread'}
-                  </button>
-                </div>
-
-                {expanded && (
-                  <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-3 dark:border-[#334E68]/60">
-                    {topic.replies.map((rep) => (
-                      <div
-                        key={rep.id}
-                        className="rounded-xl bg-slate-50 p-3 text-xs dark:bg-[#0A192F]/70"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-slate-900 dark:text-white">
-                            {rep.authorName}{' '}
-                            <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] text-[#00875A] dark:bg-emerald-950 dark:text-emerald-300">
-                              {rep.authorRole}
-                            </span>
-                          </span>
-                          <span className="text-[10px] text-slate-400">{rep.timestamp}</span>
-                        </div>
-                        <p className="mt-1 text-slate-600 dark:text-slate-300">{rep.content}</p>
-                      </div>
-                    ))}
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        submitReply(topic.id);
-                      }}
-                      className="flex gap-2 pt-1"
-                    >
-                      <input
-                        type="text"
-                        value={replyByTopic[topic.id] || ''}
-                        onChange={(e) =>
-                          setReplyByTopic((prev) => ({ ...prev, [topic.id]: e.target.value }))
-                        }
-                        placeholder="Write a developer reply..."
-                        className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs outline-none focus:border-[#00875A] dark:border-[#334E68] dark:bg-[#0A192F] dark:text-white"
-                      />
-                      <button
-                        type="submit"
-                        className="rounded-xl bg-[#00875A] p-2 text-white hover:bg-[#005A3C]"
-                      >
-                        <Send className="h-4 w-4" />
-                      </button>
-                    </form>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* TAB 3: API DOCS */}
+      {/* TAB 2: API DOCS */}
       {activeTab === 'docs' && (
         <div className="space-y-5">
           <div className="overflow-hidden rounded-2xl bg-[#0F172A] text-white shadow-lg">
@@ -796,60 +571,6 @@ export const DeveloperHubPage: React.FC = () => {
         </div>
       )}
 
-      {/* New Forum Topic Modal */}
-      {newTopicOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
-          <form
-            onSubmit={submitNewTopic}
-            className="w-full max-w-md space-y-4 rounded-3xl border border-slate-200 bg-white p-6 dark:border-[#334E68] dark:bg-[#102A43]"
-          >
-            <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-              Create Forum Topic
-            </h3>
-            <select
-              value={newCategory}
-              onChange={(e) => setNewCategory(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-bold dark:border-[#334E68] dark:bg-[#0A192F] dark:text-white"
-            >
-              <option>API &amp; Authentication</option>
-              <option>Airtime &amp; Data API</option>
-              <option>Webhooks &amp; Callbacks</option>
-              <option>Troubleshooting</option>
-            </select>
-            <input
-              type="text"
-              required
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="Topic title..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold outline-none focus:border-[#00875A] dark:border-[#334E68] dark:bg-[#0A192F] dark:text-white"
-            />
-            <textarea
-              required
-              rows={4}
-              value={newContent}
-              onChange={(e) => setNewContent(e.target.value)}
-              placeholder="Provide details, snippets, or questions..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs outline-none focus:border-[#00875A] dark:border-[#334E68] dark:bg-[#0A192F] dark:text-white"
-            />
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => setNewTopicOpen(false)}
-                className="flex-1 rounded-xl border border-slate-200 py-2.5 text-xs font-bold text-slate-600 dark:border-[#334E68] dark:text-slate-300"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="flex-1 rounded-xl bg-[#00875A] py-2.5 text-xs font-bold text-white"
-              >
-                Post Topic
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 };

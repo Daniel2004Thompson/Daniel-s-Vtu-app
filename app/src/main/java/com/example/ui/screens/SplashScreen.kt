@@ -146,7 +146,7 @@ fun SplashScreen(
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 40.dp)
         ) {
-            // Prominent Daniel's VTU Services Icon & Splash Artwork Card
+            // Prominent Daniel VTU Icon & Splash Artwork Card
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -174,7 +174,7 @@ fun SplashScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_vtu_icon),
-                    contentDescription = "Daniel's VTU Services App Icon",
+                    contentDescription = "Daniel VTU App Icon",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
