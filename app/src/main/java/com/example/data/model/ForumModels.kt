@@ -42,7 +42,8 @@ data class ForumPost(
     val repliesCount: Int,
     val isLikedByMe: Boolean,
     val createdAt: String,
-    val updatedAt: String
+    val updatedAt: String,
+    val authorAvatarUrl: String = ""
 )
 
 data class ForumReply(
@@ -52,7 +53,8 @@ data class ForumReply(
     val authorName: String,
     val body: String,
     val createdAt: String,
-    val updatedAt: String
+    val updatedAt: String,
+    val authorAvatarUrl: String = ""
 )
 
 data class ForumReport(

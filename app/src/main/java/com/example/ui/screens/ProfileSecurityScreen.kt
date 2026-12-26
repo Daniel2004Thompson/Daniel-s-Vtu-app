@@ -1004,7 +1004,7 @@ fun ProfileSecurityScreen(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "Daniel VTU • Version 7.0.0",
+                        text = "Daniel VTU • Version 8.0.0",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

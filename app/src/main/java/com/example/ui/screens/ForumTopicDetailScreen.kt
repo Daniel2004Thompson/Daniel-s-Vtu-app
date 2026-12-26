@@ -39,13 +39,13 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -60,6 +60,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -77,17 +79,14 @@ import com.example.ui.theme.StatusFailed
 import com.example.ui.theme.VtuGreenPrimary
 import com.example.ui.viewmodel.ForumUiState
 
-private sealed class ForumMessageActionTarget {
-    data class PostTarget(val post: ForumPost) : ForumMessageActionTarget()
-    data class ReplyTarget(val reply: ForumReply) : ForumMessageActionTarget()
-}
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ForumTopicDetailScreen(
     post: ForumPost,
     repliesState: ForumUiState<List<ForumReply>>,
     currentUserId: String,
+    currentUserEmail: String?,
+    avatarUrls: Map<String, String>,
     isAdmin: Boolean,
     activeQuote: QuoteTarget?,
     isSubmitting: Boolean,
@@ -106,10 +105,11 @@ fun ForumTopicDetailScreen(
     BackHandler { onBack() }
 
     val haptics = LocalHapticFeedback.current
+    val composerFocusRequester = remember { FocusRequester() }
     var messageInput by remember { mutableStateOf("") }
     var sendError by remember { mutableStateOf<String?>(null) }
 
-    var actionTarget by remember { mutableStateOf<ForumMessageActionTarget?>(null) }
+    var actionMenuKey by remember { mutableStateOf<String?>(null) }
     var editingPost by remember { mutableStateOf(false) }
     var editingReply by remember { mutableStateOf<ForumReply?>(null) }
     var confirmingDeletePost by remember { mutableStateOf(false) }
@@ -210,9 +210,19 @@ fun ForumTopicDetailScreen(
                     }
 
                     Row(
-                        verticalAlignment = Alignment.Bottom,
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        ForumMemberAvatar(
+                            userId = currentUserId,
+                            authorName = currentUserEmail?.substringBefore("@") ?: "You",
+                            avatarUrl = avatarUrls[currentUserId].orEmpty(),
+                            isCurrentUser = true,
+                            currentUserEmail = currentUserEmail,
+                            size = 36.dp,
+                            fontSize = 12.sp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         OutlinedTextField(
                             value = messageInput,
                             onValueChange = {
@@ -221,11 +231,14 @@ fun ForumTopicDetailScreen(
                                     sendError = null
                                 }
                             },
-                            placeholder = { Text("Write a message...") },
+                            placeholder = {
+                                Text(if (activeQuote != null) "Write a reply..." else "Write a message...")
+                            },
                             maxLines = 4,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .focusRequester(composerFocusRequester)
                                 .testTag("forum_message_input")
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -296,8 +309,9 @@ fun ForumTopicDetailScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Opening topic post (long-press to Reply/Edit/Delete/Report/Pin)
+            // Opening topic post (long-press to open compact Reply box)
             item(key = "topic_header") {
+                Box(modifier = Modifier.fillMaxWidth()) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -308,7 +322,7 @@ fun ForumTopicDetailScreen(
                             onClick = {},
                             onLongClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                actionTarget = ForumMessageActionTarget.PostTarget(post)
+                                actionMenuKey = "post_${post.id}"
                             }
                         )
                         .testTag("forum_opening_post_card")
@@ -326,17 +340,39 @@ fun ForumTopicDetailScreen(
                             text = post.title,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "${post.authorName}${formatForumTimestamp(post.createdAt).let { if (it.isNotBlank()) " • $it" else "" }}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ForumMemberAvatar(
+                                userId = post.userId,
+                                authorName = post.authorName,
+                                avatarUrl = post.authorAvatarUrl.ifBlank { avatarUrls[post.userId] },
+                                isCurrentUser = isPostOwner,
+                                currentUserEmail = currentUserEmail,
+                                size = 34.dp,
+                                fontSize = 12.sp
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = if (isPostOwner) "${post.authorName} (You)" else post.authorName,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                val ts = formatForumTimestamp(post.createdAt)
+                                if (ts.isNotBlank()) {
+                                    Text(
+                                        text = ts,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text(
+                        ForumLinkifiedText(
                             text = post.body,
-                            style = MaterialTheme.typography.bodyMedium,
-                            lineHeight = 22.sp
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -379,6 +415,7 @@ fun ForumTopicDetailScreen(
                                 IconButton(
                                     onClick = {
                                         onSetQuote(ForumQuoteHelper.buildQuoteTarget(post.authorName, post.body))
+                                        runCatching { composerFocusRequester.requestFocus() }
                                     },
                                     modifier = Modifier.testTag("forum_detail_reply_icon")
                                 ) {
@@ -406,6 +443,61 @@ fun ForumTopicDetailScreen(
                             }
                         }
                     }
+                }
+                DropdownMenu(
+                    expanded = actionMenuKey == "post_${post.id}",
+                    onDismissRequest = { actionMenuKey = null }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Reply", fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Reply, null, tint = VtuGreenPrimary) },
+                        onClick = {
+                            actionMenuKey = null
+                            onSetQuote(ForumQuoteHelper.buildQuoteTarget(post.authorName, post.body))
+                            runCatching { composerFocusRequester.requestFocus() }
+                        }
+                    )
+                    if (isAdmin) {
+                        DropdownMenuItem(
+                            text = { Text(if (post.isPinned) "Unpin topic" else "Pin topic") },
+                            leadingIcon = { Icon(Icons.Default.PushPin, null, tint = VtuGreenPrimary) },
+                            onClick = {
+                                actionMenuKey = null
+                                onTogglePin()
+                            }
+                        )
+                    }
+                    if (isPostOwner) {
+                        DropdownMenuItem(
+                            text = { Text("Edit topic") },
+                            leadingIcon = { Icon(Icons.Default.Edit, null) },
+                            onClick = {
+                                actionMenuKey = null
+                                editingPost = true
+                            }
+                        )
+                    }
+                    if (isPostOwner || isAdmin) {
+                        DropdownMenuItem(
+                            text = { Text("Delete topic", color = StatusFailed) },
+                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = StatusFailed) },
+                            onClick = {
+                                actionMenuKey = null
+                                confirmingDeletePost = true
+                            }
+                        )
+                    }
+                    if (!isPostOwner) {
+                        DropdownMenuItem(
+                            text = { Text("Report topic", color = StatusFailed) },
+                            leadingIcon = { Icon(Icons.Default.Flag, null, tint = StatusFailed) },
+                            onClick = {
+                                actionMenuKey = null
+                                reportingTarget = "post" to post.id
+                            }
+                        )
+                    }
+                }
                 }
             }
 
@@ -474,54 +566,144 @@ fun ForumTopicDetailScreen(
                     } else {
                         items(repliesState.data, key = { it.id }) { reply ->
                             val parsed = remember(reply.body) { ForumQuoteHelper.parse(reply.body) }
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .combinedClickable(
-                                        onClick = {},
-                                        onLongClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            actionTarget = ForumMessageActionTarget.ReplyTarget(reply)
-                                        }
-                                    )
-                                    .testTag("forum_reply_card_${reply.id}")
+                            val isOwnReply = currentUserId.isNotBlank() && reply.userId == currentUserId
+                            val replyAvatarUrl = reply.authorAvatarUrl.ifBlank { avatarUrls[reply.userId] }
+                            val bubbleShape = if (isOwnReply) {
+                                RoundedCornerShape(topStart = 16.dp, topEnd = 4.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
+                            } else {
+                                RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
+                            }
+                            val bubbleColor = if (isOwnReply) {
+                                VtuGreenPrimary.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            }
+
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = if (isOwnReply) Arrangement.End else Arrangement.Start,
+                                verticalAlignment = Alignment.Top
                             ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = reply.authorName,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
+                                if (!isOwnReply) {
+                                    ForumMemberAvatar(
+                                        userId = reply.userId,
+                                        authorName = reply.authorName,
+                                        avatarUrl = replyAvatarUrl,
+                                        isCurrentUser = false,
+                                        currentUserEmail = currentUserEmail,
+                                        size = 34.dp,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+
+                                Surface(
+                                    color = bubbleColor,
+                                    shape = bubbleShape,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .combinedClickable(
+                                            onClick = {},
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                actionMenuKey = "reply_${reply.id}"
+                                            }
+                                        )
+                                        .testTag("forum_reply_card_${reply.id}")
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (isOwnReply) "You" else reply.authorName,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isOwnReply) VtuGreenPrimary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = formatForumTimestamp(reply.createdAt),
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (!parsed.quoteText.isNullOrBlank()) {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            ForumQuoteCallout(
+                                                quoteAuthor = parsed.quoteAuthor,
+                                                quoteText = parsed.quoteText
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        ForumLinkifiedText(
+                                            text = parsed.messageBody,
+                                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
-                                        Text(
-                                            text = formatForumTimestamp(reply.createdAt),
-                                            fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
-                                    if (!parsed.quoteText.isNullOrBlank()) {
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        ForumQuoteCallout(
-                                            quoteAuthor = parsed.quoteAuthor,
-                                            quoteText = parsed.quoteText
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(
-                                        text = parsed.messageBody,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        lineHeight = 20.sp
+                                }
+
+                                if (isOwnReply) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    ForumMemberAvatar(
+                                        userId = reply.userId,
+                                        authorName = reply.authorName,
+                                        avatarUrl = replyAvatarUrl,
+                                        isCurrentUser = true,
+                                        currentUserEmail = currentUserEmail,
+                                        size = 34.dp,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(top = 2.dp)
                                     )
                                 }
+                            }
+                            DropdownMenu(
+                                expanded = actionMenuKey == "reply_${reply.id}",
+                                onDismissRequest = { actionMenuKey = null }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Reply", fontWeight = FontWeight.SemiBold) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Reply, null, tint = VtuGreenPrimary) },
+                                    onClick = {
+                                        actionMenuKey = null
+                                        onSetQuote(ForumQuoteHelper.buildQuoteTarget(reply.authorName, reply.body))
+                                        runCatching { composerFocusRequester.requestFocus() }
+                                    }
+                                )
+                                if (isOwnReply) {
+                                    DropdownMenuItem(
+                                        text = { Text("Edit reply") },
+                                        leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                        onClick = {
+                                            actionMenuKey = null
+                                            editingReply = reply
+                                        }
+                                    )
+                                }
+                                if (isOwnReply || isAdmin) {
+                                    DropdownMenuItem(
+                                        text = { Text("Delete reply", color = StatusFailed) },
+                                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = StatusFailed) },
+                                        onClick = {
+                                            actionMenuKey = null
+                                            confirmingDeleteReply = reply
+                                        }
+                                    )
+                                }
+                                if (!isOwnReply) {
+                                    DropdownMenuItem(
+                                        text = { Text("Report reply", color = StatusFailed) },
+                                        leadingIcon = { Icon(Icons.Default.Flag, null, tint = StatusFailed) },
+                                        onClick = {
+                                            actionMenuKey = null
+                                            reportingTarget = "reply" to reply.id
+                                        }
+                                    )
+                                }
+                            }
                             }
                         }
                     }
@@ -530,133 +712,7 @@ fun ForumTopicDetailScreen(
         }
     }
 
-    // Long-press action sheet (Reply with quoted preview + owner/admin actions)
-    val target = actionTarget
-    if (target != null) {
-        ModalBottomSheet(onDismissRequest = { actionTarget = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(bottom = 16.dp)
-            ) {
-                when (target) {
-                    is ForumMessageActionTarget.PostTarget -> {
-                        val p = target.post
-                        val owner = currentUserId.isNotBlank() && p.userId == currentUserId
-                        ListItem(
-                            headlineContent = { Text("Reply with quote", fontWeight = FontWeight.SemiBold) },
-                            leadingContent = { Icon(Icons.AutoMirrored.Filled.Reply, null, tint = VtuGreenPrimary) },
-                            modifier = Modifier.combinedClickable(
-                                onClick = {
-                                    onSetQuote(ForumQuoteHelper.buildQuoteTarget(p.authorName, p.body))
-                                    actionTarget = null
-                                }
-                            )
-                        )
-                        if (isAdmin) {
-                            ListItem(
-                                headlineContent = { Text(if (p.isPinned) "Unpin topic" else "Pin topic") },
-                                leadingContent = { Icon(Icons.Default.PushPin, null, tint = VtuGreenPrimary) },
-                                modifier = Modifier.combinedClickable(
-                                    onClick = {
-                                        actionTarget = null
-                                        onTogglePin()
-                                    }
-                                )
-                            )
-                        }
-                        if (owner) {
-                            ListItem(
-                                headlineContent = { Text("Edit topic") },
-                                leadingContent = { Icon(Icons.Default.Edit, null) },
-                                modifier = Modifier.combinedClickable(
-                                    onClick = {
-                                        actionTarget = null
-                                        editingPost = true
-                                    }
-                                )
-                            )
-                        }
-                        if (owner || isAdmin) {
-                            ListItem(
-                                headlineContent = { Text("Delete topic", color = StatusFailed) },
-                                leadingContent = { Icon(Icons.Default.Delete, null, tint = StatusFailed) },
-                                modifier = Modifier.combinedClickable(
-                                    onClick = {
-                                        actionTarget = null
-                                        confirmingDeletePost = true
-                                    }
-                                )
-                            )
-                        }
-                        if (!owner) {
-                            ListItem(
-                                headlineContent = { Text("Report topic", color = StatusFailed) },
-                                leadingContent = { Icon(Icons.Default.Flag, null, tint = StatusFailed) },
-                                modifier = Modifier.combinedClickable(
-                                    onClick = {
-                                        actionTarget = null
-                                        reportingTarget = "post" to p.id
-                                    }
-                                )
-                            )
-                        }
-                    }
-                    is ForumMessageActionTarget.ReplyTarget -> {
-                        val r = target.reply
-                        val owner = currentUserId.isNotBlank() && r.userId == currentUserId
-                        ListItem(
-                            headlineContent = { Text("Reply with quote", fontWeight = FontWeight.SemiBold) },
-                            leadingContent = { Icon(Icons.AutoMirrored.Filled.Reply, null, tint = VtuGreenPrimary) },
-                            modifier = Modifier.combinedClickable(
-                                onClick = {
-                                    onSetQuote(ForumQuoteHelper.buildQuoteTarget(r.authorName, r.body))
-                                    actionTarget = null
-                                }
-                            )
-                        )
-                        if (owner) {
-                            ListItem(
-                                headlineContent = { Text("Edit reply") },
-                                leadingContent = { Icon(Icons.Default.Edit, null) },
-                                modifier = Modifier.combinedClickable(
-                                    onClick = {
-                                        actionTarget = null
-                                        editingReply = r
-                                    }
-                                )
-                            )
-                        }
-                        if (owner || isAdmin) {
-                            ListItem(
-                                headlineContent = { Text("Delete reply", color = StatusFailed) },
-                                leadingContent = { Icon(Icons.Default.Delete, null, tint = StatusFailed) },
-                                modifier = Modifier.combinedClickable(
-                                    onClick = {
-                                        actionTarget = null
-                                        confirmingDeleteReply = r
-                                    }
-                                )
-                            )
-                        }
-                        if (!owner) {
-                            ListItem(
-                                headlineContent = { Text("Report reply", color = StatusFailed) },
-                                leadingContent = { Icon(Icons.Default.Flag, null, tint = StatusFailed) },
-                                modifier = Modifier.combinedClickable(
-                                    onClick = {
-                                        actionTarget = null
-                                        reportingTarget = "reply" to r.id
-                                    }
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // Compact DropdownMenus above handle long-press Reply/Edit/Delete/Report actions.
 
     if (editingPost) {
         ForumTopicEditorDialog(

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { ForumMemberAvatar, ForumRichText } from '../components/ForumRichText';
 import {
   checkForumAdmin,
   createForumPost,
@@ -26,6 +27,7 @@ import {
   fetchForumPosts,
   fetchForumReplies,
   fetchForumReports,
+  fetchProfileAvatars,
   setForumPostPinned,
   submitForumReport,
   toggleForumLike,
@@ -52,8 +54,16 @@ interface ContextMenuState {
   x: number;
   y: number;
   type: 'post' | 'reply';
+  scope?: 'feed' | 'detail';
   post?: ForumPost;
   reply?: ForumReply;
+}
+
+function isQuickChatPost(post: ForumPost): boolean {
+  const cleanTitle = post.title.trim().replace(/(\.\.\.|…)+$/, '').trim();
+  const cleanBody = post.body.trim();
+  if (cleanTitle.length < 3 || !cleanBody) return false;
+  return cleanBody.startsWith(cleanTitle);
 }
 
 const CategoryBadge: React.FC<{ category: string }> = ({ category }) => {
@@ -87,11 +97,22 @@ export const CommunityForumPage: React.FC = () => {
   const [replies, setReplies] = useState<ForumReply[]>([]);
   const [repliesLoading, setRepliesLoading] = useState(false);
   const [repliesError, setRepliesError] = useState<string | null>(null);
+  const [avatarUrls, setAvatarUrls] = useState<Record<string, string>>({});
 
   const [activeQuote, setActiveQuote] = useState<QuoteTarget | null>(null);
   const [messageInput, setMessageInput] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
+  const detailInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Feed-level inline chat composer & Reply target
+  const [feedReplyTarget, setFeedReplyTarget] = useState<{ postId: string; quote: QuoteTarget } | null>(null);
+  const [feedInput, setFeedInput] = useState('');
+  const [feedSending, setFeedSending] = useState(false);
+  const [feedError, setFeedError] = useState<string | null>(null);
+  const [inlineReplies, setInlineReplies] = useState<Record<string, ForumReply[]>>({});
+  const feedInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
@@ -126,6 +147,15 @@ export const CommunityForumPage: React.FC = () => {
   const [reportsLoading, setReportsLoading] = useState(false);
   const [reportsError, setReportsError] = useState<string | null>(null);
 
+  const resolveAvatars = useCallback(async (userIds: string[]) => {
+    const missing = Array.from(new Set(userIds.filter((id) => id && id !== userId)));
+    if (missing.length === 0) return;
+    const fetched = await fetchProfileAvatars(missing);
+    if (Object.keys(fetched).length > 0) {
+      setAvatarUrls((prev) => ({ ...prev, ...fetched }));
+    }
+  }, [userId]);
+
   const loadPosts = useCallback(
     async (categoryOverride?: string) => {
       if (!isAuthenticated) return;
@@ -138,12 +168,13 @@ export const CommunityForumPage: React.FC = () => {
         return;
       }
       setPosts(res.data);
+      resolveAvatars(res.data.map((p) => p.userId));
       setActivePost((prev) => {
         if (!prev) return null;
         return res.data.find((p) => p.id === prev.id) || prev;
       });
     },
-    [isAuthenticated, userId, selectedCategory]
+    [isAuthenticated, userId, selectedCategory, resolveAvatars]
   );
 
   const loadReplies = useCallback(async (postId: string) => {
@@ -156,7 +187,8 @@ export const CommunityForumPage: React.FC = () => {
       return;
     }
     setReplies(res.data);
-  }, []);
+    resolveAvatars(res.data.map((r) => r.userId));
+  }, [resolveAvatars]);
 
   const loadReports = useCallback(async () => {
     setReportsLoading(true);
@@ -193,14 +225,38 @@ export const CommunityForumPage: React.FC = () => {
     };
   }, [contextMenu]);
 
+  const openContextMenuAt = (xRaw: number, yRaw: number, target: Omit<ContextMenuState, 'x' | 'y'>) => {
+    const isFeedMenu = target.scope === 'feed';
+    const menuWidth = isFeedMenu ? 140 : 190;
+    const menuHeight = isFeedMenu ? 54 : 210;
+    const x = Math.min(xRaw, Math.max(8, window.innerWidth - menuWidth - 8));
+    const y = Math.min(yRaw, Math.max(8, window.innerHeight - menuHeight - 8));
+    setContextMenu({ x, y, ...target });
+  };
+
   const openContextMenu = (e: React.MouseEvent, target: Omit<ContextMenuState, 'x' | 'y'>) => {
     e.preventDefault();
     e.stopPropagation();
-    const menuWidth = 200;
-    const menuHeight = 220;
-    const x = Math.min(e.clientX, Math.max(8, window.innerWidth - menuWidth - 8));
-    const y = Math.min(e.clientY, Math.max(8, window.innerHeight - menuHeight - 8));
-    setContextMenu({ x, y, ...target });
+    openContextMenuAt(e.clientX, e.clientY, target);
+  };
+
+  const startLongPress = (e: React.TouchEvent, target: Omit<ContextMenuState, 'x' | 'y'>) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    const tx = touch.clientX;
+    const ty = touch.clientY;
+    longPressTimerRef.current = window.setTimeout(() => {
+      openContextMenuAt(tx, ty, target);
+      longPressTimerRef.current = null;
+    }, 450);
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
   };
 
   const openTopic = (post: ForumPost) => {
@@ -307,12 +363,94 @@ export const CommunityForumPage: React.FC = () => {
   const maxMessageLen = Math.max(1, FORUM_LIMITS.REPLY_MAX - quotePrefixLen);
   const totalComposedLen = quotePrefixLen + messageInput.length;
 
+  const feedQuotePrefixLen = feedReplyTarget ? buildQuotePrefix(feedReplyTarget.quote).length : 0;
+  const maxFeedLen = Math.max(1, FORUM_LIMITS.BODY_MAX - feedQuotePrefixLen);
+  const totalFeedLen = feedQuotePrefixLen + feedInput.length;
+
+  const handleSendFeedMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = feedInput.trim();
+    if (!clean) {
+      setFeedError(feedReplyTarget ? 'Write a reply before sending.' : 'Write a message before sending.');
+      return;
+    }
+
+    if (feedReplyTarget) {
+      const composed = composeReplyBody(feedReplyTarget.quote, clean);
+      if (composed.length > FORUM_LIMITS.REPLY_MAX) {
+        setFeedError(`Reply cannot exceed ${FORUM_LIMITS.REPLY_MAX} characters including the quote.`);
+        return;
+      }
+      setFeedSending(true);
+      setFeedError(null);
+      const res = await createForumReply({
+        postId: feedReplyTarget.postId,
+        body: composed,
+        currentUserId: userId,
+      });
+      setFeedSending(false);
+      if (!res.ok) {
+        setFeedError(res.error);
+        return;
+      }
+      const targetPostId = feedReplyTarget.postId;
+      setInlineReplies((prev) => ({
+        ...prev,
+        [targetPostId]: [...(prev[targetPostId] || []), res.data],
+      }));
+      setPosts((prev) =>
+        prev.map((p) => (p.id === targetPostId ? { ...p, repliesCount: p.repliesCount + 1 } : p))
+      );
+      setFeedInput('');
+      setFeedReplyTarget(null);
+      showToast('Reply sent!', 'success');
+      return;
+    }
+
+    if (clean.length < FORUM_LIMITS.BODY_MIN) {
+      setFeedError(`Write at least ${FORUM_LIMITS.BODY_MIN} characters, or right-click/hold a chat to reply.`);
+      return;
+    }
+    if (clean.length > FORUM_LIMITS.BODY_MAX) {
+      setFeedError(`Message cannot exceed ${FORUM_LIMITS.BODY_MAX} characters.`);
+      return;
+    }
+    const targetCategory =
+      selectedCategory === 'All'
+        ? 'General'
+        : selectedCategory === 'Announcements' && !isAdmin
+        ? 'General'
+        : selectedCategory;
+    const firstLine = clean.split('\n')[0]?.trim() || clean;
+    const derivedTitle = (firstLine.length <= 60 ? firstLine : `${firstLine.slice(0, 57).trimEnd()}...`).slice(
+      0,
+      FORUM_LIMITS.TITLE_MAX
+    );
+
+    setFeedSending(true);
+    setFeedError(null);
+    const res = await createForumPost({
+      title: derivedTitle,
+      body: clean,
+      category: targetCategory,
+      currentUserId: userId,
+    });
+    setFeedSending(false);
+    if (!res.ok) {
+      setFeedError(res.error);
+      return;
+    }
+    setFeedInput('');
+    showToast('Message sent!', 'success');
+    loadPosts();
+  };
+
   const handleSendReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activePost) return;
     const clean = messageInput.trim();
     if (!clean) {
-      setReplyError('Write a message before sending.');
+      setReplyError(activeQuote ? 'Write a reply before sending.' : 'Write a message before sending.');
       return;
     }
     const composed = composeReplyBody(activeQuote, clean);
@@ -488,7 +626,7 @@ export const CommunityForumPage: React.FC = () => {
                 onClick={openCreateTopic}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#00875A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#005A3C]"
               >
-                <Plus className="h-4 w-4" /> New Topic
+                <Plus className="h-4 w-4" /> Start a topic
               </button>
             </div>
           </div>
@@ -558,14 +696,35 @@ export const CommunityForumPage: React.FC = () => {
             <div className="space-y-3">
               {posts.map((post) => {
                 const isOwner = userId && post.userId === userId;
+                const showTitle = !isQuickChatPost(post);
+                const postInlineReplies = inlineReplies[post.id] || [];
                 return (
                   <div
                     key={post.id}
                     onClick={() => openTopic(post)}
-                    onContextMenu={(e) => openContextMenu(e, { type: 'post', post })}
+                    onContextMenu={(e) => openContextMenu(e, { type: 'post', scope: 'feed', post })}
+                    onTouchStart={(e) => startLongPress(e, { type: 'post', scope: 'feed', post })}
+                    onTouchEnd={cancelLongPress}
+                    onTouchMove={cancelLongPress}
                     className="cursor-pointer rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-[#00875A]/50 hover:shadow-sm dark:border-[#334E68]/80 dark:bg-[#102A43]"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <ForumMemberAvatar
+                          userId={post.userId}
+                          authorName={isOwner ? profile?.fullName || post.authorName : post.authorName}
+                          avatarUrl={isOwner ? profile?.avatarUrl : post.authorAvatarUrl || avatarUrls[post.userId]}
+                          isCurrentUser={Boolean(isOwner)}
+                          sizeClass="h-8 w-8"
+                          textClass="text-[11px]"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-extrabold text-slate-900 dark:text-white">
+                            {isOwner ? 'You' : post.authorName}
+                          </p>
+                          <p className="text-[10px] text-slate-400">{formatForumTime(post.createdAt)}</p>
+                        </div>
+                      </div>
                       <div className="flex items-center gap-2">
                         {post.isPinned && (
                           <span className="inline-flex items-center gap-1 rounded-md bg-[#E8F8F2] px-2 py-0.5 text-[10px] font-bold text-[#00875A] dark:bg-emerald-950 dark:text-emerald-300">
@@ -574,18 +733,27 @@ export const CommunityForumPage: React.FC = () => {
                         )}
                         <CategoryBadge category={post.category} />
                       </div>
-                      <span className="text-[11px] text-slate-400">{formatForumTime(post.createdAt)}</span>
                     </div>
-                    <h3 className="mt-2.5 text-sm font-extrabold text-slate-900 dark:text-white">
-                      {post.title}
-                    </h3>
-                    <p className="mt-1 line-clamp-3 whitespace-pre-line text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                      {post.body}
+                    {showTitle && (
+                      <h3 className="mt-2.5 text-sm font-extrabold text-slate-900 dark:text-white">
+                        {post.title}
+                      </h3>
+                    )}
+                    <p className="mt-1.5 whitespace-pre-line break-words text-sm leading-relaxed text-slate-700 dark:text-slate-200">
+                      <ForumRichText text={post.body} />
                     </p>
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-[#334E68]/60">
-                      <span className="font-semibold text-slate-500 dark:text-slate-300">
-                        By {post.authorName}
-                      </span>
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs dark:border-[#334E68]/60">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openTopic(post);
+                        }}
+                        className="inline-flex items-center gap-1 font-bold text-slate-500 hover:text-[#00875A] dark:text-slate-300"
+                      >
+                        <MessageSquare className="h-4 w-4" /> {post.repliesCount}{' '}
+                        {post.repliesCount === 1 ? 'reply' : 'replies'}
+                      </button>
                       <div className="flex items-center gap-3" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
@@ -596,13 +764,6 @@ export const CommunityForumPage: React.FC = () => {
                         >
                           <Heart className={`h-4 w-4 ${post.isLikedByMe ? 'fill-current' : ''}`} />
                           {post.likesCount}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openTopic(post)}
-                          className="inline-flex items-center gap-1 font-bold text-slate-500 dark:text-slate-300"
-                        >
-                          <MessageSquare className="h-4 w-4" /> {post.repliesCount}
                         </button>
                         {isAdmin && (
                           <button
@@ -628,11 +789,167 @@ export const CommunityForumPage: React.FC = () => {
                         )}
                       </div>
                     </div>
+
+                    {postInlineReplies.length > 0 && (
+                      <div className="mt-3 space-y-2.5" onClick={(e) => e.stopPropagation()}>
+                        {postInlineReplies.map((reply) => {
+                          const parsed = parseQuotedMessage(reply.body);
+                          const isOwnReply = Boolean(userId && reply.userId === userId);
+                          const rAvatar = isOwnReply
+                            ? profile?.avatarUrl
+                            : reply.authorAvatarUrl || avatarUrls[reply.userId];
+                          const rName = isOwnReply ? profile?.fullName || reply.authorName : reply.authorName;
+                          return (
+                            <div
+                              key={reply.id}
+                              className={`flex items-end gap-2 ${isOwnReply ? 'justify-end' : 'justify-start'}`}
+                            >
+                              {!isOwnReply && (
+                                <ForumMemberAvatar
+                                  userId={reply.userId}
+                                  authorName={rName}
+                                  avatarUrl={rAvatar}
+                                  isCurrentUser={false}
+                                  sizeClass="h-7 w-7"
+                                  textClass="text-[10px]"
+                                />
+                              )}
+                              <div
+                                onContextMenu={(e) =>
+                                  openContextMenu(e, { type: 'reply', scope: 'feed', post, reply })
+                                }
+                                onTouchStart={(e) =>
+                                  startLongPress(e, { type: 'reply', scope: 'feed', post, reply })
+                                }
+                                onTouchEnd={cancelLongPress}
+                                onTouchMove={cancelLongPress}
+                                className={`max-w-[82%] border px-3 py-2 text-xs shadow-sm ${
+                                  isOwnReply
+                                    ? 'rounded-2xl rounded-br-sm border-[#00875A]/25 bg-[#00875A]/15 text-slate-900 dark:border-[#00B074]/30 dark:bg-[#00875A]/25 dark:text-white'
+                                    : 'rounded-2xl rounded-bl-sm border-slate-200 bg-slate-50 text-slate-800 dark:border-[#334E68]/80 dark:bg-[#0A192F] dark:text-slate-100'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span
+                                    className={`text-[10px] font-extrabold ${
+                                      isOwnReply ? 'text-[#006B47] dark:text-[#34D399]' : 'text-slate-900 dark:text-white'
+                                    }`}
+                                  >
+                                    {isOwnReply ? 'You' : reply.authorName}
+                                  </span>
+                                  <span className="text-[9px] text-slate-400">
+                                    {formatForumTime(reply.createdAt)}
+                                  </span>
+                                </div>
+                                {parsed.quoteText && (
+                                  <div className="mt-1 rounded-md border-l-4 border-[#00875A] bg-black/5 px-2 py-1 text-[11px] text-slate-600 dark:bg-white/5 dark:text-slate-300">
+                                    {parsed.quoteAuthor && (
+                                      <p className="text-[10px] font-bold text-[#00875A] dark:text-[#00B074]">
+                                        {parsed.quoteAuthor}
+                                      </p>
+                                    )}
+                                    <p className="line-clamp-1">
+                                      <ForumRichText text={parsed.quoteText} />
+                                    </p>
+                                  </div>
+                                )}
+                                <p className="mt-1 whitespace-pre-line break-words text-xs leading-relaxed">
+                                  <ForumRichText text={parsed.messageBody} />
+                                </p>
+                              </div>
+                              {isOwnReply && (
+                                <ForumMemberAvatar
+                                  userId={reply.userId}
+                                  authorName={rName}
+                                  avatarUrl={rAvatar}
+                                  isCurrentUser={true}
+                                  sizeClass="h-7 w-7"
+                                  textClass="text-[10px]"
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
+
+          {/* Persistent feed bottom composer: "Write a message..." initially, switches to "Write a reply..." */}
+          <form
+            onSubmit={handleSendFeedMessage}
+            className="sticky bottom-2 z-20 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur dark:border-[#334E68] dark:bg-[#102A43]/95"
+          >
+            {feedReplyTarget && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border-l-4 border-[#00875A] bg-[#00875A]/10 px-3 py-1.5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-bold text-[#00875A] dark:text-[#00B074]">
+                    Replying to {feedReplyTarget.quote.authorName}
+                  </p>
+                  <p className="truncate text-xs text-slate-600 dark:text-slate-300">
+                    {feedReplyTarget.quote.snippet}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFeedReplyTarget(null);
+                    setFeedError(null);
+                  }}
+                  className="rounded-lg p-1 text-slate-500 hover:bg-black/10"
+                  title="Cancel reply"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+            <div className="flex items-center gap-2.5">
+              <ForumMemberAvatar
+                userId={userId}
+                authorName={profile?.fullName || 'You'}
+                avatarUrl={profile?.avatarUrl}
+                isCurrentUser={true}
+                sizeClass="h-9 w-9"
+                textClass="text-xs"
+              />
+              <textarea
+                ref={feedInputRef}
+                rows={1}
+                value={feedInput}
+                onChange={(e) => {
+                  if (e.target.value.length <= maxFeedLen) {
+                    setFeedInput(e.target.value);
+                    setFeedError(null);
+                  }
+                }}
+                placeholder={feedReplyTarget ? 'Write a reply...' : 'Write a message...'}
+                className="min-h-[42px] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-[#00875A] dark:border-[#334E68] dark:bg-[#0A192F] dark:text-white"
+              />
+              <button
+                type="submit"
+                disabled={feedSending || !feedInput.trim()}
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#00875A] text-white hover:bg-[#005A3C] disabled:opacity-50"
+                title={feedReplyTarget ? 'Send reply' : 'Send message'}
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
+              <span className={`text-[11px] ${feedError ? 'font-semibold text-red-500' : 'text-slate-400'}`}>
+                {feedError || (feedReplyTarget ? 'Quote saved inside reply' : 'Right-click or hold a chat to reply')}
+              </span>
+              <span
+                className={`text-[11px] font-semibold ${
+                  totalFeedLen >= FORUM_LIMITS.BODY_MAX ? 'text-red-500' : 'text-slate-500 dark:text-slate-300'
+                }`}
+              >
+                {totalFeedLen}/{FORUM_LIMITS.BODY_MAX}
+              </span>
+            </div>
+          </form>
         </>
       ) : (
         /* TOPIC DETAIL VIEW */
@@ -672,11 +989,34 @@ export const CommunityForumPage: React.FC = () => {
             <h2 className="mt-3 text-lg font-extrabold text-slate-900 dark:text-white">
               {activePost.title}
             </h2>
-            <p className="mt-0.5 text-xs font-semibold text-slate-500 dark:text-slate-300">
-              By {activePost.authorName}
-            </p>
-            <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-700 dark:text-slate-200">
-              {activePost.body}
+            <div className="mt-2.5 flex items-center gap-2.5">
+              <ForumMemberAvatar
+                userId={activePost.userId}
+                authorName={
+                  userId && activePost.userId === userId
+                    ? profile?.fullName || activePost.authorName
+                    : activePost.authorName
+                }
+                avatarUrl={
+                  userId && activePost.userId === userId
+                    ? profile?.avatarUrl
+                    : activePost.authorAvatarUrl || avatarUrls[activePost.userId]
+                }
+                isCurrentUser={Boolean(userId && activePost.userId === userId)}
+                sizeClass="h-9 w-9"
+                textClass="text-xs"
+              />
+              <div className="min-w-0">
+                <p className="truncate text-xs font-extrabold text-slate-900 dark:text-white">
+                  {userId && activePost.userId === userId
+                    ? `${activePost.authorName} (You)`
+                    : activePost.authorName}
+                </p>
+                <p className="text-[11px] text-slate-400">{formatForumTime(activePost.createdAt)}</p>
+              </div>
+            </div>
+            <p className="mt-3.5 whitespace-pre-line text-sm leading-relaxed text-slate-700 dark:text-slate-200">
+              <ForumRichText text={activePost.body} />
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-[#334E68]/60">
               <div className="flex items-center gap-4">
@@ -778,36 +1118,82 @@ export const CommunityForumPage: React.FC = () => {
                 </p>
               </div>
             ) : (
-              replies.map((reply) => {
-                const parsed = parseQuotedMessage(reply.body);
-                return (
-                  <div
-                    key={reply.id}
-                    onContextMenu={(e) => openContextMenu(e, { type: 'reply', reply })}
-                    className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-[#334E68]/80 dark:bg-[#102A43]"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold text-slate-900 dark:text-white">
-                        {reply.authorName}
-                      </span>
-                      <span className="text-[10px] text-slate-400">{formatForumTime(reply.createdAt)}</span>
-                    </div>
-                    {parsed.quoteText && (
-                      <div className="mt-2 rounded-lg border-l-4 border-[#00875A] bg-[#00875A]/10 px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300">
-                        {parsed.quoteAuthor && (
-                          <p className="text-[11px] font-bold text-[#00875A] dark:text-[#00B074]">
-                            {parsed.quoteAuthor}
-                          </p>
+              <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3 sm:p-4 dark:border-[#334E68]/60 dark:bg-[#0A192F]/60">
+                {replies.map((reply) => {
+                  const parsed = parseQuotedMessage(reply.body);
+                  const isOwn = Boolean(userId && reply.userId === userId);
+                  const avatarUrl = isOwn
+                    ? profile?.avatarUrl
+                    : reply.authorAvatarUrl || avatarUrls[reply.userId];
+                  const displayName = isOwn ? profile?.fullName || reply.authorName : reply.authorName;
+
+                  return (
+                    <div
+                      key={reply.id}
+                      className={`flex items-end gap-2 ${isOwn ? 'justify-end' : 'justify-start'}`}
+                    >
+                      {!isOwn && (
+                        <ForumMemberAvatar
+                          userId={reply.userId}
+                          authorName={displayName}
+                          avatarUrl={avatarUrl}
+                          isCurrentUser={false}
+                          sizeClass="h-8 w-8"
+                          textClass="text-[11px]"
+                        />
+                      )}
+
+                      <div
+                        onContextMenu={(e) => openContextMenu(e, { type: 'reply', reply })}
+                        className={`max-w-[82%] min-w-[140px] border px-3.5 py-2.5 shadow-sm transition sm:max-w-[74%] ${
+                          isOwn
+                            ? 'rounded-2xl rounded-br-sm border-[#00875A]/25 bg-[#00875A]/15 text-slate-900 dark:border-[#00B074]/30 dark:bg-[#00875A]/25 dark:text-white'
+                            : 'rounded-2xl rounded-bl-sm border-slate-200 bg-white text-slate-800 dark:border-[#334E68]/80 dark:bg-[#102A43] dark:text-slate-100'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <span
+                            className={`text-[11px] font-extrabold ${
+                              isOwn ? 'text-[#006B47] dark:text-[#34D399]' : 'text-slate-900 dark:text-white'
+                            }`}
+                          >
+                            {isOwn ? 'You' : reply.authorName}
+                          </span>
+                          <span className="shrink-0 text-[10px] text-slate-400">
+                            {formatForumTime(reply.createdAt)}
+                          </span>
+                        </div>
+                        {parsed.quoteText && (
+                          <div className="mt-1.5 rounded-lg border-l-4 border-[#00875A] bg-black/5 px-2.5 py-1.5 text-xs text-slate-600 dark:bg-white/5 dark:text-slate-300">
+                            {parsed.quoteAuthor && (
+                              <p className="text-[11px] font-bold text-[#00875A] dark:text-[#00B074]">
+                                {parsed.quoteAuthor}
+                              </p>
+                            )}
+                            <p className="line-clamp-2">
+                              <ForumRichText text={parsed.quoteText} />
+                            </p>
+                          </div>
                         )}
-                        <p className="line-clamp-2">{parsed.quoteText}</p>
+                        <p className="mt-1.5 whitespace-pre-line break-words text-sm leading-relaxed">
+                          <ForumRichText text={parsed.messageBody} />
+                        </p>
                       </div>
-                    )}
-                    <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-700 dark:text-slate-200">
-                      {parsed.messageBody}
-                    </p>
-                  </div>
-                );
-              })
+
+                      {isOwn && (
+                        <ForumMemberAvatar
+                          userId={reply.userId}
+                          authorName={displayName}
+                          avatarUrl={avatarUrl}
+                          isCurrentUser={true}
+                          sizeClass="h-8 w-8"
+                          textClass="text-[11px]"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
 
@@ -836,18 +1222,29 @@ export const CommunityForumPage: React.FC = () => {
                 </button>
               </div>
             )}
-            <textarea
-              rows={3}
-              value={messageInput}
-              onChange={(e) => {
-                if (e.target.value.length <= maxMessageLen) {
-                  setMessageInput(e.target.value);
-                  setReplyError(null);
-                }
-              }}
-              placeholder="Write a message..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-[#00875A] dark:border-[#334E68] dark:bg-[#0A192F] dark:text-white"
-            />
+            <div className="flex items-center gap-2.5">
+              <ForumMemberAvatar
+                userId={userId}
+                authorName={profile?.fullName || 'You'}
+                avatarUrl={profile?.avatarUrl}
+                isCurrentUser={true}
+                sizeClass="h-9 w-9"
+                textClass="text-xs"
+              />
+              <textarea
+                ref={detailInputRef}
+                rows={2}
+                value={messageInput}
+                onChange={(e) => {
+                  if (e.target.value.length <= maxMessageLen) {
+                    setMessageInput(e.target.value);
+                    setReplyError(null);
+                  }
+                }}
+                placeholder={activeQuote ? 'Write a reply...' : 'Write a message...'}
+                className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-[#00875A] dark:border-[#334E68] dark:bg-[#0A192F] dark:text-white"
+              />
+            </div>
             <div className="mt-2 flex items-center justify-between gap-2">
               <span className={`text-[11px] ${replyError ? 'font-semibold text-red-500' : 'text-slate-400'}`}>
                 {replyError || (activeQuote ? 'Quote saved inside reply' : '')}
@@ -873,14 +1270,38 @@ export const CommunityForumPage: React.FC = () => {
         </div>
       )}
 
-      {/* Right-click Context Menu */}
+      {/* Right-click / long-press popup box */}
       {contextMenu && (
         <div
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white py-1.5 text-xs font-semibold shadow-xl dark:border-[#334E68] dark:bg-[#102A43]"
+          className={`fixed z-50 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-xs font-semibold shadow-xl dark:border-[#334E68] dark:bg-[#102A43] ${
+            contextMenu.scope === 'feed' ? 'w-32' : 'w-44'
+          }`}
         >
-          {contextMenu.type === 'post' && contextMenu.post && (
+          {contextMenu.scope === 'feed' ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (contextMenu.type === 'post' && contextMenu.post) {
+                  setFeedReplyTarget({
+                    postId: contextMenu.post.id,
+                    quote: buildQuoteTarget(contextMenu.post.authorName, contextMenu.post.body),
+                  });
+                } else if (contextMenu.type === 'reply' && contextMenu.reply && contextMenu.post) {
+                  setFeedReplyTarget({
+                    postId: contextMenu.post.id,
+                    quote: buildQuoteTarget(contextMenu.reply.authorName, contextMenu.reply.body),
+                  });
+                }
+                setContextMenu(null);
+                window.setTimeout(() => feedInputRef.current?.focus(), 0);
+              }}
+              className="flex w-full items-center gap-2 px-3.5 py-2 text-left font-bold text-[#00875A] hover:bg-slate-50 dark:text-[#00B074] dark:hover:bg-[#1B3A5A]"
+            >
+              <CornerUpLeft className="h-3.5 w-3.5" /> Reply
+            </button>
+          ) : contextMenu.type === 'post' && contextMenu.post ? (
             <>
               <button
                 type="button"
@@ -889,10 +1310,11 @@ export const CommunityForumPage: React.FC = () => {
                   if (!activePost || activePost.id !== p.id) openTopic(p);
                   setActiveQuote(buildQuoteTarget(p.authorName, p.body));
                   setContextMenu(null);
+                  window.setTimeout(() => detailInputRef.current?.focus(), 0);
                 }}
-                className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-[#00875A] hover:bg-slate-50 dark:text-[#00B074] dark:hover:bg-[#1B3A5A]"
+                className="flex w-full items-center gap-2 px-3.5 py-2 text-left font-bold text-[#00875A] hover:bg-slate-50 dark:text-[#00B074] dark:hover:bg-[#1B3A5A]"
               >
-                <CornerUpLeft className="h-3.5 w-3.5" /> Reply with quote
+                <CornerUpLeft className="h-3.5 w-3.5" /> Reply
               </button>
               {isAdmin && (
                 <button
@@ -945,9 +1367,7 @@ export const CommunityForumPage: React.FC = () => {
                 </button>
               )}
             </>
-          )}
-
-          {contextMenu.type === 'reply' && contextMenu.reply && (
+          ) : contextMenu.type === 'reply' && contextMenu.reply ? (
             <>
               <button
                 type="button"
@@ -955,10 +1375,11 @@ export const CommunityForumPage: React.FC = () => {
                   const r = contextMenu.reply!;
                   setActiveQuote(buildQuoteTarget(r.authorName, r.body));
                   setContextMenu(null);
+                  window.setTimeout(() => detailInputRef.current?.focus(), 0);
                 }}
-                className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-[#00875A] hover:bg-slate-50 dark:text-[#00B074] dark:hover:bg-[#1B3A5A]"
+                className="flex w-full items-center gap-2 px-3.5 py-2 text-left font-bold text-[#00875A] hover:bg-slate-50 dark:text-[#00B074] dark:hover:bg-[#1B3A5A]"
               >
-                <CornerUpLeft className="h-3.5 w-3.5" /> Reply with quote
+                <CornerUpLeft className="h-3.5 w-3.5" /> Reply
               </button>
               {userId === contextMenu.reply.userId && (
                 <button
@@ -1005,7 +1426,7 @@ export const CommunityForumPage: React.FC = () => {
                 </button>
               )}
             </>
-          )}
+          ) : null}
         </div>
       )}
 

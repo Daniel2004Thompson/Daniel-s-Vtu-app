@@ -29,6 +29,7 @@ export interface ForumPost {
   id: string;
   userId: string;
   authorName: string;
+  authorAvatarUrl?: string;
   title: string;
   body: string;
   category: string;
@@ -45,6 +46,7 @@ export interface ForumReply {
   postId: string;
   userId: string;
   authorName: string;
+  authorAvatarUrl?: string;
   body: string;
   createdAt: string;
   updatedAt: string;

@@ -269,7 +269,11 @@ class ForumRepository {
             repliesCount = replyCounts[id] ?: dbReplies,
             isLikedByMe = id in myLikedPostIds,
             createdAt = obj.optString("created_at"),
-            updatedAt = obj.optString("updated_at")
+            updatedAt = obj.optString("updated_at"),
+            authorAvatarUrl = obj.optString("author_avatar_url")
+                .ifBlank { obj.optString("avatar_url") }
+                .takeIf { it.isNotBlank() && it != "null" }
+                .orEmpty()
         )
     }
 
@@ -281,8 +285,48 @@ class ForumRepository {
             authorName = obj.optString("author_name").takeIf { it.isNotBlank() && it != "null" } ?: "Member",
             body = obj.optString("body").ifBlank { obj.optString("content") },
             createdAt = obj.optString("created_at"),
-            updatedAt = obj.optString("updated_at")
+            updatedAt = obj.optString("updated_at"),
+            authorAvatarUrl = obj.optString("author_avatar_url")
+                .ifBlank { obj.optString("avatar_url") }
+                .takeIf { it.isNotBlank() && it != "null" }
+                .orEmpty()
         )
+    }
+
+    /**
+     * Best-effort lookup of avatar URLs from public.profiles for forum participants.
+     * Silently returns an empty map if RLS prevents reading other profiles.
+     */
+    suspend fun fetchProfileAvatars(
+        userIds: Collection<String>,
+        accessToken: String?
+    ): Map<String, String> = withContext(Dispatchers.IO) {
+        val token = resolveSessionToken(accessToken) ?: return@withContext emptyMap()
+        val unique = userIds.map { it.trim() }.filter { it.isNotBlank() && it != "null" }.distinct().take(50)
+        if (unique.isEmpty()) return@withContext emptyMap()
+        val result = mutableMapOf<String, String>()
+        runCatching {
+            val inList = unique.joinToString(",") { encode(it) }
+            val (code, body) = request(
+                "GET",
+                "/rest/v1/profiles?select=id,avatar_url&id=in.($inList)",
+                token
+            )
+            if (code in 200..299) {
+                val arr = JSONArray(body.ifBlank { "[]" })
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val url = obj.optString("avatar_url")
+                    if (id.isNotBlank() && url.isNotBlank() && url != "null" &&
+                        (url.startsWith("https://", true) || url.startsWith("http://", true))
+                    ) {
+                        result[id] = url
+                    }
+                }
+            }
+        }
+        result
     }
 
     suspend fun createPost(

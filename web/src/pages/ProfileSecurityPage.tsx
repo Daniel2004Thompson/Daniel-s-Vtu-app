@@ -1019,7 +1019,7 @@ export const ProfileSecurityPage: React.FC = () => {
 
       <div className="py-2 text-center">
         <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
-          Daniel VTU • Version 7.0.0
+          Daniel VTU • Version 8.0.0
         </p>
         <p className="text-[11px] text-slate-400 dark:text-slate-500">
           Secured with Supabase &amp; WebAuthn Biometrics

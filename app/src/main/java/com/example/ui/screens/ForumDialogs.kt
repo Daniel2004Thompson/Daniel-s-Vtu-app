@@ -90,6 +90,13 @@ fun formatForumTimestamp(raw: String): String {
     return raw.take(16).replace("T", " ")
 }
 
+fun isQuickChatPost(post: ForumPost): Boolean {
+    val cleanTitle = post.title.trim().removeSuffix("...").removeSuffix("…").trim()
+    val cleanBody = post.body.trim()
+    if (cleanTitle.length < 3 || cleanBody.isEmpty()) return false
+    return cleanBody.startsWith(cleanTitle)
+}
+
 @Composable
 fun ForumCategoryBadge(category: String, modifier: Modifier = Modifier) {
     val (bgColor, textColor) = when (category) {
@@ -684,11 +691,12 @@ fun ForumQuoteCallout(
                 color = VtuGreenPrimary.copy(alpha = 0.08f),
                 shape = RoundedCornerShape(8.dp)
             )
+            .padding(start = 0.dp)
     ) {
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .height(38.dp)
+                .height(42.dp)
                 .background(VtuGreenPrimary, RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
         )
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
@@ -700,9 +708,9 @@ fun ForumQuoteCallout(
                     color = VtuGreenPrimary
                 )
             }
-            Text(
+            ForumLinkifiedText(
                 text = quoteText,
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2
             )

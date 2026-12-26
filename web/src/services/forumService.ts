@@ -32,6 +32,14 @@ function extractNotNullColumn(res: GatewayResponse<unknown>): string | null {
   return m?.[1] || null;
 }
 
+function pickAvatarUrl(row: Record<string, unknown>): string | undefined {
+  const raw =
+    (typeof row.author_avatar_url === 'string' && row.author_avatar_url.trim()) ||
+    (typeof row.avatar_url === 'string' && row.avatar_url.trim()) ||
+    '';
+  return raw || undefined;
+}
+
 function mapPost(
   row: Record<string, unknown>,
   likeCounts: Record<string, number> = {},
@@ -48,6 +56,7 @@ function mapPost(
     id,
     userId: String(row.user_id || row.author_id || ''),
     authorName: rawAuthor || 'Member',
+    authorAvatarUrl: pickAvatarUrl(row),
     title: String(row.title || ''),
     body: String(row.body ?? row.content ?? ''),
     category: String(row.category || 'General'),
@@ -67,6 +76,7 @@ function mapReply(row: Record<string, unknown>): ForumReply {
     postId: String(row.post_id || ''),
     userId: String(row.user_id || row.author_id || ''),
     authorName: rawAuthor || 'Member',
+    authorAvatarUrl: pickAvatarUrl(row),
     body: String(row.body ?? row.content ?? ''),
     createdAt: String(row.created_at || ''),
     updatedAt: String(row.updated_at || ''),
@@ -433,4 +443,31 @@ export async function updateForumReportStatus(reportId: string, status: string):
   });
   if (!res.ok) return { ok: false, error: formatDbError(res, 'Failed to update report status') };
   return { ok: true, data: null };
+}
+
+export async function fetchProfileAvatars(userIds: string[]): Promise<Record<string, string>> {
+  const uniqueIds = Array.from(new Set(userIds.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return {};
+  const token = await requireToken();
+  if (!token) return {};
+
+  const inList = uniqueIds.map((id) => encodeURIComponent(id)).join(',');
+  try {
+    const res = await gatewayRequest<Record<string, unknown>[]>(
+      `/rest/v1/profiles?select=id,avatar_url&id=in.(${inList})`,
+      { method: 'GET', accessTokenOverride: token }
+    );
+    if (!res.ok || !Array.isArray(res.data)) return {};
+    const out: Record<string, string> = {};
+    for (const row of res.data) {
+      const id = typeof row.id === 'string' ? row.id.trim() : '';
+      const url = typeof row.avatar_url === 'string' ? row.avatar_url.trim() : '';
+      if (id && url && /^https?:\/\//i.test(url)) {
+        out[id] = url;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
 }

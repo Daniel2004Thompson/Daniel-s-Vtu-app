@@ -21,6 +21,11 @@ sealed class ForumUiState<out T> {
     data class Error(val message: String) : ForumUiState<Nothing>()
 }
 
+data class ReplyTargetPost(
+    val postId: String,
+    val quote: QuoteTarget
+)
+
 class ForumViewModel(
     private val repository: ForumRepository = ForumRepository()
 ) : ViewModel() {
@@ -46,11 +51,20 @@ class ForumViewModel(
     private val _activeQuote = MutableStateFlow<QuoteTarget?>(null)
     val activeQuote: StateFlow<QuoteTarget?> = _activeQuote.asStateFlow()
 
+    private val _activeReplyPost = MutableStateFlow<ReplyTargetPost?>(null)
+    val activeReplyPost: StateFlow<ReplyTargetPost?> = _activeReplyPost.asStateFlow()
+
+    private val _inlineReplies = MutableStateFlow<Map<String, List<ForumReply>>>(emptyMap())
+    val inlineReplies: StateFlow<Map<String, List<ForumReply>>> = _inlineReplies.asStateFlow()
+
     private val _isSubmitting = MutableStateFlow(false)
     val isSubmitting: StateFlow<Boolean> = _isSubmitting.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _avatarUrls = MutableStateFlow<Map<String, String>>(emptyMap())
+    val avatarUrls: StateFlow<Map<String, String>> = _avatarUrls.asStateFlow()
 
     private var cachedUserId: String = ""
     private var cachedToken: String? = null
@@ -94,8 +108,20 @@ class ForumViewModel(
                             _selectedPost.value = updated
                         }
                     }
+                    resolveAvatars(res.data.map { it.userId })
                 }
                 is ForumResult.Error -> _postsState.value = ForumUiState.Error(res.message)
+            }
+        }
+    }
+
+    private fun resolveAvatars(userIds: Collection<String>) {
+        val missing = userIds.filter { it.isNotBlank() && !_avatarUrls.value.containsKey(it) }.distinct()
+        if (missing.isEmpty()) return
+        viewModelScope.launch {
+            val found = repository.fetchProfileAvatars(missing, cachedToken)
+            if (found.isNotEmpty()) {
+                _avatarUrls.value = _avatarUrls.value + found
             }
         }
     }
@@ -115,7 +141,10 @@ class ForumViewModel(
         _repliesState.value = ForumUiState.Loading
         viewModelScope.launch {
             when (val res = repository.fetchReplies(postId, cachedToken)) {
-                is ForumResult.Success -> _repliesState.value = ForumUiState.Success(res.data)
+                is ForumResult.Success -> {
+                    _repliesState.value = ForumUiState.Success(res.data)
+                    resolveAvatars(res.data.map { it.userId })
+                }
                 is ForumResult.Error -> _repliesState.value = ForumUiState.Error(res.message)
             }
         }
@@ -123,6 +152,106 @@ class ForumViewModel(
 
     fun setQuoteTarget(target: QuoteTarget?) {
         _activeQuote.value = target
+    }
+
+    fun setInlineReplyTarget(
+        postId: String,
+        authorName: String,
+        rawBody: String
+    ) {
+        _activeReplyPost.value = ReplyTargetPost(
+            postId = postId,
+            quote = ForumQuoteHelper.buildQuoteTarget(authorName, rawBody)
+        )
+    }
+
+    fun clearInlineReplyTarget() {
+        _activeReplyPost.value = null
+    }
+
+    fun sendQuickMessage(
+        rawInput: String,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        val cleanBody = rawInput.trim()
+        if (cleanBody.length < ForumConstants.BODY_MIN) {
+            onComplete(false, "Write at least ${ForumConstants.BODY_MIN} characters, or press and hold a chat to reply.")
+            return
+        }
+        if (cleanBody.length > ForumConstants.BODY_MAX) {
+            onComplete(false, "Message cannot exceed ${ForumConstants.BODY_MAX} characters.")
+            return
+        }
+        val targetCategory = when {
+            _selectedCategory.value == "All" -> ForumConstants.CATEGORY_GENERAL
+            _selectedCategory.value == ForumConstants.CATEGORY_ANNOUNCEMENTS && !_isAdmin.value ->
+                ForumConstants.CATEGORY_GENERAL
+            else -> _selectedCategory.value
+        }
+        val firstLine = cleanBody.lineSequence().firstOrNull()?.trim().orEmpty().ifBlank { cleanBody }
+        val derivedTitle = if (firstLine.length <= 60) {
+            firstLine
+        } else {
+            firstLine.take(57).trimEnd() + "..."
+        }
+        val finalTitle = derivedTitle.take(ForumConstants.TITLE_MAX)
+
+        _isSubmitting.value = true
+        viewModelScope.launch {
+            val res = repository.createPost(finalTitle, cleanBody, targetCategory, cachedUserId, cachedToken)
+            _isSubmitting.value = false
+            when (res) {
+                is ForumResult.Success -> {
+                    _toastMessage.value = "Message sent!"
+                    loadPosts()
+                    onComplete(true, null)
+                }
+                is ForumResult.Error -> onComplete(false, res.message)
+            }
+        }
+    }
+
+    fun sendInlineReply(
+        postId: String,
+        rawInput: String,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) {
+            onComplete(false, "Write a reply before sending.")
+            return
+        }
+        val quote = _activeReplyPost.value?.takeIf { it.postId == postId }?.quote
+        val finalBody = ForumQuoteHelper.composeReplyBody(quote, trimmed)
+        if (finalBody.length > ForumConstants.REPLY_MAX) {
+            onComplete(false, "Reply cannot exceed ${ForumConstants.REPLY_MAX} characters including the quote.")
+            return
+        }
+        _isSubmitting.value = true
+        viewModelScope.launch {
+            val res = repository.createReply(postId, finalBody, cachedUserId, cachedToken)
+            _isSubmitting.value = false
+            when (res) {
+                is ForumResult.Success -> {
+                    _activeReplyPost.value = null
+                    val existing = _inlineReplies.value[postId].orEmpty()
+                    _inlineReplies.value = _inlineReplies.value + (postId to (existing + res.data))
+                    val posts = (_postsState.value as? ForumUiState.Success)?.data?.map {
+                        if (it.id == postId) it.copy(repliesCount = it.repliesCount + 1) else it
+                    }
+                    if (posts != null) _postsState.value = ForumUiState.Success(posts)
+                    if (_selectedPost.value?.id == postId) {
+                        _selectedPost.value = _selectedPost.value?.copy(
+                            repliesCount = (_selectedPost.value?.repliesCount ?: 0) + 1
+                        )
+                    }
+                    resolveAvatars(listOf(res.data.userId))
+                    _toastMessage.value = "Reply sent!"
+                    onComplete(true, null)
+                }
+                is ForumResult.Error -> onComplete(false, res.message)
+            }
+        }
     }
 
     fun createPost(

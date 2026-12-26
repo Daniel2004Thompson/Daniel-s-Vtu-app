@@ -21,7 +21,7 @@ jobs:
         run: |
           VERSION_NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | cut -d'"' -f2)
           if [ -z "$VERSION_NAME" ]; then
-            VERSION_NAME="7.0.0"
+            VERSION_NAME="8.0.0"
           fi
           echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION_NAME}" >> "$GITHUB_OUTPUT"
